@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Sofey</string>
+    <string name="title_activity_main">Sofey</string>
+    <string name="package_name">com.clara.personalassistant</string>
+    <string name="custom_url_scheme">com.clara.personalassistant</string>
+</resources>

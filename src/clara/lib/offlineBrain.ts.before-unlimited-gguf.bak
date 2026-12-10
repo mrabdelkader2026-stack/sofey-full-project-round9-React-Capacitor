@@ -1,0 +1,468 @@
+// @ts-nocheck -- ported verbatim from the original Clara app
+/**
+ * Full offline AI: a small open model (GGUF) that runs on the phone through
+ * llama.cpp compiled to WebAssembly (wllama). Downloaded once, then cached on
+ * the device, so Clara can hold a real conversation with no internet.
+ */
+import { Wllama, ModelManager } from '@wllama/wllama';
+import wasmUrl from '@wllama/wllama/esm/wasm/wllama.wasm?url';
+import { deleteNativeModelFile, nativeModelFilesAvailable, pickNativeModelFile } from './nativeModelFiles';
+
+export interface BrainModel {
+  id: string;
+  label: string;
+  sizeLabel: string;
+  url: string;
+  note: string;
+  legacy?: boolean;
+}
+
+export const BRAIN_MODELS: BrainModel[] = [
+  {
+    id: 'qwen35-0.8b',
+    label: 'Light',
+    sizeLabel: '507 MB',
+    url: 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf',
+    note: 'Recommended starting point for phones with 6 GB RAM. Chat, quick answers and short rewrites; supports many languages, including Arabic.',
+  },
+  {
+    id: 'gemma3-1b',
+    label: 'Balanced',
+    sizeLabel: '768 MB',
+    url: 'https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf',
+    note: 'Warm, natural girlfriend chat and good writing.',
+  },
+  {
+    id: 'qwen35-2b',
+    label: 'Smart',
+    sizeLabel: '1.2 GB',
+    url: 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf',
+    note: 'More capable for work tasks, but may cause memory pressure on a 6 GB phone. Test only after the Light model.',
+  },
+  // Older models: still usable if you already downloaded them.
+  {
+    id: 'qwen-0.5b',
+    label: 'Light (old)',
+    sizeLabel: '491 MB',
+    url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
+    note: 'Previous light model.',
+    legacy: true,
+  },
+  {
+    id: 'llama-1b',
+    label: 'Balanced (old)',
+    sizeLabel: '808 MB',
+    url: 'https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf',
+    note: 'Previous balanced model.',
+    legacy: true,
+  },
+  {
+    id: 'qwen-1.5b',
+    label: 'Best (old)',
+    sizeLabel: '1.1 GB',
+    url: 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf',
+    note: 'Previous best model.',
+    legacy: true,
+  },
+];
+
+const KEY = 'clara_brain_v1';
+type Saved = { modelId: string | null; autoLoad: boolean };
+
+export interface ImportedBrainModel { id: string; name: string; size: number; importedAt: number; nativePath?: string }
+const LOCAL_DB = 'sofey_local_gguf_v1';
+const LOCAL_STORE = 'models';
+
+/** Keep the WebAssembly runtime conservative on phones with limited memory. */
+export function assessImportedModel(modelBytes: number) {
+  const modelGb = modelBytes / 1073741824;
+  const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+  const reportedRam = typeof navigator !== 'undefined' ? Number((navigator as any).deviceMemory || 0) : 0;
+  // Android WebView normally hides deviceMemory. Use a deliberately conservative
+  // profile for Android instead of assuming the WebView can map a desktop-sized file.
+  const lowMemory = isAndroid && (!reportedRam || reportedRam <= 6);
+  const context = lowMemory ? (modelGb >= 1.0 ? 512 : 1024) : (modelGb >= 5 ? 1024 : 2048);
+  // Conservative native-load ceiling for a 6 GB Android handset.
+  const nativeModelLimitGb = isAndroid ? (!reportedRam || reportedRam <= 6 ? 1.35 : reportedRam <= 8 ? 2.0 : 3.5) : Number.POSITIVE_INFINITY;
+  const nativeLoadRecommended = modelGb <= nativeModelLimitGb;
+  let warning = '';
+  if (isAndroid && modelGb > nativeModelLimitGb) {
+    warning = `This model exceeds the estimated ${nativeModelLimitGb.toFixed(2)} GB native-load limit for this Android memory profile. It can remain stored, but should not be loaded on this phone.`;
+  } else if (isAndroid && modelGb > 1.5) {
+    warning = 'This model requires native llama.cpp; the WebAssembly runtime is not suitable for a file this large on a 6 GB phone.';
+  } else if (isAndroid && modelGb >= 1.0) {
+    warning = 'This model is close to the practical memory limit on a 6 GB phone. Native loading uses a small context, but success is not guaranteed.';
+  }
+  return { context, warning, isAndroid, modelGb, lowMemory, nativeModelLimitGb, nativeLoadRecommended, wasmLoadRecommended: !isAndroid || modelGb <= 1.5 };
+}
+
+function assertWasmLoadIsSafe(modelBytes: number) {
+  const assessment = assessImportedModel(modelBytes);
+  if (assessment.isAndroid && !assessment.wasmLoadRecommended) {
+    throw new Error('This GGUF has been saved in Sofey’s local library, but it is too large for a safe WebAssembly load on this 6 GB Android phone. The native llama.cpp Android backend is required to attempt this model. Choose a smaller model for now; your imported file has not been deleted.');
+  }
+}
+
+function runtimeContext(modelBytes: number) {
+  return assessImportedModel(modelBytes).context;
+}
+
+function openLocalDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(LOCAL_DB, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(LOCAL_STORE)) db.createObjectStore(LOCAL_STORE, { keyPath: 'id' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Could not open local model storage.'));
+  });
+}
+async function localDbRequest<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await openLocalDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(LOCAL_STORE, mode);
+    const req = action(tx.objectStore(LOCAL_STORE));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('Local model storage operation failed.'));
+    tx.oncomplete = () => db.close();
+    tx.onerror = () => { db.close(); reject(tx.error || new Error('Local model storage transaction failed.')); };
+  });
+}
+export async function importedBrainModels(): Promise<ImportedBrainModel[]> {
+  const rows = await localDbRequest<any[]>('readonly', (store) => store.getAll());
+  return (rows || []).map(({ id, name, size, importedAt, nativePath }) => ({ id, name, size, importedAt, nativePath }));
+}
+async function getImportedBrain(id: string): Promise<any | undefined> {
+  return localDbRequest<any>('readonly', (store) => store.get(id));
+}
+
+/** Import a GGUF through Android's native document picker. The bytes are copied
+ * directly into app-private storage without creating a JS Blob or base64 string. */
+export async function importNativeBrainFile(): Promise<ImportedBrainModel> {
+  const selected = await pickNativeModelFile();
+  const id = `native:${selected.path}`;
+  const importedAt = Date.now();
+  const record = { id, name: selected.name, size: selected.size, importedAt, nativePath: selected.path };
+  await localDbRequest<IDBValidKey>('readwrite', (store) => store.put(record));
+  emit();
+  return { id, name: selected.name, size: selected.size, importedAt, nativePath: selected.path };
+}
+
+export function loadBrainPrefs(): Saved {
+  try {
+    return { modelId: null, autoLoad: true, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
+  } catch {
+    return { modelId: null, autoLoad: true };
+  }
+}
+export function saveBrainPrefs(p: Saved) {
+  localStorage.setItem(KEY, JSON.stringify(p));
+}
+
+let wllama: Wllama | null = null;
+let nativeLlamaContext: any = null;
+let loadedId: string | null = null;
+let loading: Promise<void> | null = null;
+
+const listeners = new Set<() => void>();
+export const onBrainChange = (fn: () => void) => {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+};
+const emit = () => listeners.forEach((f) => f());
+
+export const brainReady = () => (!!nativeLlamaContext && !!loadedId) || (!!wllama && !!loadedId && wllama.isModelLoaded());
+export const brainModelId = () => loadedId;
+
+function instance() {
+  if (!wllama) wllama = new Wllama({ default: wasmUrl }, { allowOffline: true, suppressNativeLog: true, parallelDownloads: 3 });
+  return wllama;
+}
+
+/** Ids of models already stored on this device. */
+export async function downloadedModels(): Promise<string[]> {
+  try {
+    const mm = new ModelManager();
+    const models = await mm.getModels();
+    return BRAIN_MODELS.filter((b) => models.some((m) => m.url === b.url)).map((b) => b.id);
+  } catch {
+    return [];
+  }
+}
+
+export async function loadBrain(id: string, onProgress?: (fraction: number) => void) {
+  const model = BRAIN_MODELS.find((m) => m.id === id);
+  if (!model) throw new Error('Unknown model');
+  if (loadedId === id && brainReady()) return;
+  if (loading) await loading.catch(() => undefined);
+  loading = (async () => {
+    if (nativeLlamaContext) { await nativeLlamaContext.release().catch(() => undefined); nativeLlamaContext = null; }
+    // Ask the system to keep the model (not evict it when space is low) and
+    // make sure there is room before a large download.
+    try {
+      await navigator.storage?.persist?.();
+      const est = await navigator.storage?.estimate?.();
+      const have = (await downloadedModels()).includes(id);
+      const needMb = parseFloat(model.sizeLabel) * (model.sizeLabel.includes('GB') ? 1024 : 1);
+      if (!have && est?.quota && est.usage !== undefined && (est.quota - est.usage) / 1048576 < needMb * 1.05) {
+        throw new Error(`Not enough free storage for this model (needs about ${model.sizeLabel}). Free up space or pick a smaller one.`);
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith('Not enough')) throw e;
+    }
+    const w = instance();
+    if (w.isModelLoaded()) await w.exit().catch(() => undefined);
+    const oldUrl = typeof window !== 'undefined' ? (window as any).__claraLocalModelUrl : null;
+    if (oldUrl) { URL.revokeObjectURL(oldUrl); delete (window as any).__claraLocalModelUrl; }
+    wllama = null;
+    const fresh = instance();
+    await fresh.loadModelFromUrl(model.url, {
+      // Keep the context modest to reduce peak memory use on 6 GB Android devices.
+      n_ctx: 2048,
+      useCache: true,
+      progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0),
+    });
+    loadedId = id;
+    saveBrainPrefs({ ...loadBrainPrefs(), modelId: id });
+  })();
+  try {
+    await loading;
+  } finally {
+    loading = null;
+    emit();
+  }
+}
+
+/** Import a GGUF into local storage. Android's native picker stores large files privately without JS Blob conversion. */
+export async function loadBrainFile(file: File, onProgress?: (fraction: number) => void) {
+  if (!file || !file.name.toLowerCase().endsWith('.gguf')) throw new Error('Choose a .gguf model file.');
+  if (/mmproj|projector/i.test(file.name)) throw new Error('This is a vision projector file, not a standalone chat model. Import the matching main GGUF model instead; vision-pair support is not yet available.');
+  if (file.size < 1024 * 1024) throw new Error('The selected GGUF file is unexpectedly small.');
+  const header = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  if (header.length !== 4 || String.fromCharCode(...header) !== 'GGUF') throw new Error('The file does not contain a valid GGUF header.');
+  try {
+    await navigator.storage?.persist?.();
+    const estimate = await navigator.storage?.estimate?.();
+    if (estimate?.quota && estimate.usage !== undefined && estimate.quota - estimate.usage < file.size * 1.1) {
+      throw new Error(`Not enough device storage to keep ${file.name}. Free up space and try again.`);
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith('Not enough')) throw e;
+  }
+  if (loading) await loading.catch(() => undefined);
+  // Keep the imported file even when WebAssembly cannot safely map it. Android
+  // uses the native SAF importer above for large files instead.
+  const id = `imported:${file.name}:${file.size}:${file.lastModified}`;
+  const importedAt = Date.now();
+  await localDbRequest<IDBValidKey>('readwrite', (store) => store.put({ id, name: file.name, size: file.size, importedAt, blob: file }));
+  assertWasmLoadIsSafe(file.size);
+  loading = (async () => {
+    if (nativeLlamaContext) { await nativeLlamaContext.release().catch(() => undefined); nativeLlamaContext = null; }
+    const w = instance();
+    if (w.isModelLoaded()) await w.exit().catch(() => undefined);
+    const oldUrl = typeof window !== 'undefined' ? (window as any).__claraLocalModelUrl : null;
+    if (oldUrl) { URL.revokeObjectURL(oldUrl); delete (window as any).__claraLocalModelUrl; }
+    wllama = null;
+    const fresh = instance();
+    loadedId = null;
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      await fresh.loadModelFromUrl(objectUrl, { n_ctx: runtimeContext(file.size), useCache: false, progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0) });
+      loadedId = id;
+      saveBrainPrefs({ ...loadBrainPrefs(), modelId: id, autoLoad: true });
+      (window as any).__claraLocalModelUrl = objectUrl;
+    } catch (error) {
+      await fresh.exit().catch(() => undefined);
+      loadedId = null;
+      URL.revokeObjectURL(objectUrl);
+      throw error;
+    }
+  })();
+  try { await loading; } finally { loading = null; emit(); }
+}
+
+/** Load a previously imported local GGUF from IndexedDB after app restart. */
+export async function loadImportedBrain(id: string, onProgress?: (fraction: number) => void) {
+  const record = await getImportedBrain(id);
+  if (record?.nativePath) {
+    if (!nativeModelFilesAvailable()) throw new Error('This model was imported into Android private storage. Open Sofey on Android to run it with the native llama.cpp engine.');
+    const assessment = assessImportedModel(record.size);
+    if (!assessment.nativeLoadRecommended) throw new Error(`This ${assessment.modelGb.toFixed(2)} GB model is too large for a reliable load on this Android device. Estimated safe limit: ${assessment.nativeModelLimitGb.toFixed(2)} GB. Choose a smaller Q4 model; this file remains stored.`);
+    if (loading) await loading.catch(() => undefined);
+    loading = (async () => {
+      if (nativeLlamaContext) { await nativeLlamaContext.release().catch(() => undefined); nativeLlamaContext = null; }
+      if (wllama?.isModelLoaded()) await wllama.exit().catch(() => undefined);
+      wllama = null;
+      loadedId = null;
+      const { initLlama } = await import('llama-cpp-pro');
+      const contextSize = record.size > 850 * 1024 * 1024 ? 1024 : 1536;
+      nativeLlamaContext = await initLlama({
+        model: record.nativePath,
+        n_ctx: contextSize,
+        n_threads: 4,
+        n_batch: 64,
+        n_gpu_layers: 0,
+        use_mmap: true,
+        use_mlock: false,
+        embedding: false,
+        ctx_shift: true,
+      }, (fraction: number) => onProgress?.(fraction > 1 ? fraction / 100 : fraction));
+      loadedId = id;
+      saveBrainPrefs({ ...loadBrainPrefs(), modelId: id, autoLoad: true });
+    })();
+    try { await loading; } finally { loading = null; emit(); }
+    return;
+  }
+  if (!record?.blob) throw new Error('This imported model is no longer stored on this device. Import the GGUF again.');
+  const file = new File([record.blob], record.name, { type: 'application/octet-stream', lastModified: record.importedAt });
+  assertWasmLoadIsSafe(record.size);
+  if (loading) await loading.catch(() => undefined);
+  loading = (async () => {
+    if (nativeLlamaContext) { await nativeLlamaContext.release().catch(() => undefined); nativeLlamaContext = null; }
+    const w = instance();
+    if (w.isModelLoaded()) await w.exit().catch(() => undefined);
+    const oldUrl = typeof window !== 'undefined' ? (window as any).__claraLocalModelUrl : null;
+    if (oldUrl) { URL.revokeObjectURL(oldUrl); delete (window as any).__claraLocalModelUrl; }
+    wllama = null;
+    const fresh = instance();
+    loadedId = null;
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      await fresh.loadModelFromUrl(objectUrl, { n_ctx: runtimeContext(record.size), useCache: false, progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0) });
+      loadedId = id;
+      (window as any).__claraLocalModelUrl = objectUrl;
+      saveBrainPrefs({ ...loadBrainPrefs(), modelId: id, autoLoad: true });
+    } catch (error) { await fresh.exit().catch(() => undefined); loadedId = null; URL.revokeObjectURL(objectUrl); throw error; }
+  })();
+  try { await loading; } finally { loading = null; emit(); }
+}
+
+export async function removeImportedBrain(id: string) {
+  if (loadedId === id) await unloadBrain();
+  const existing = await getImportedBrain(id);
+  if (existing?.nativePath) await deleteNativeModelFile(existing.nativePath);
+  await localDbRequest<undefined>('readwrite', (store) => store.delete(id));
+  const prefs = loadBrainPrefs();
+  if (prefs.modelId === id) saveBrainPrefs({ ...prefs, modelId: null });
+  emit();
+}
+
+export async function unloadBrain() {
+  if (nativeLlamaContext) { await nativeLlamaContext.release().catch(() => undefined); nativeLlamaContext = null; }
+  if (wllama?.isModelLoaded()) await wllama.exit().catch(() => undefined);
+  wllama = null;
+  loadedId = null;
+  const oldUrl = typeof window !== 'undefined' ? (window as any).__claraLocalModelUrl : null;
+  if (oldUrl) { URL.revokeObjectURL(oldUrl); delete (window as any).__claraLocalModelUrl; }
+  emit();
+}
+
+export async function removeBrainModel(id: string) {
+  const model = BRAIN_MODELS.find((m) => m.id === id);
+  if (!model) return;
+  if (loadedId === id) await unloadBrain();
+  const mm = new ModelManager();
+  const models = await mm.getModels();
+  await Promise.all(models.filter((m) => m.url === model.url).map((m) => m.remove()));
+  const p = loadBrainPrefs();
+  if (p.modelId === id) saveBrainPrefs({ ...p, modelId: null });
+  emit();
+}
+
+export interface BrainTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface BrainOptions {
+  maxTokens?: number;
+  temperature?: number;
+  /** How many past turns to keep (default 10). */
+  turns?: number;
+}
+
+/** Removes hidden reasoning blocks that some models (Qwen 3/3.5) emit. */
+export function stripThinking(t: string) {
+  let out = t.replace(/<think>[\s\S]*?<\/think>/g, '');
+  const open = out.indexOf('<think>');
+  if (open >= 0) out = out.slice(0, open);
+  return out.replace(/^\s+/, '');
+}
+
+/** Generates a reply on-device. Streams tokens through onToken. */
+export async function brainReply(
+  system: string,
+  history: BrainTurn[],
+  onToken?: (soFar: string) => void,
+  signal?: AbortSignal,
+  opts: BrainOptions = {}
+) {
+  if (!brainReady()) throw new Error('Offline brain not loaded');
+  const messages = [{ role: 'system' as const, content: system }, ...history.slice(-(opts.turns ?? 10))];
+  if (nativeLlamaContext) {
+    if (signal?.aborted) throw new DOMException('Generation cancelled', 'AbortError');
+    let raw = '';
+    const stopNative = () => { void nativeLlamaContext?.stopCompletion?.().catch(() => undefined); };
+    signal?.addEventListener('abort', stopNative, { once: true });
+    try {
+      const result = await nativeLlamaContext.completion({
+        messages,
+        n_predict: opts.maxTokens ?? 220,
+        temperature: opts.temperature ?? 0.8,
+        top_p: 0.9,
+        top_k: 40,
+        jinja: true,
+        enable_thinking: false,
+        chat_template_kwargs: { enable_thinking: false },
+      }, (event: any) => {
+        const token = typeof event?.token === 'string' ? event.token : '';
+        if (token) {
+          raw += token;
+          const shown = stripThinking(raw);
+          if (shown) onToken?.(shown);
+        }
+      });
+      return stripThinking(result?.content || result?.text || raw).trim();
+    } finally {
+      signal?.removeEventListener('abort', stopNative);
+    }
+  }
+  if (!wllama) throw new Error('Offline brain runtime is not ready');
+  const stream = await wllama.createChatCompletion({
+    messages,
+    stream: true,
+    max_tokens: opts.maxTokens ?? 220,
+    temperature: opts.temperature ?? 0.8,
+    abortSignal: signal,
+    // Qwen 3.x: answer directly, without a long hidden "thinking" phase.
+    chat_template_kwargs: { enable_thinking: false },
+  });
+  let raw = '';
+  for await (const chunk of stream) {
+    const t = chunk.choices?.[0]?.delta?.content;
+    if (t) {
+      raw += t;
+      const shown = stripThinking(raw);
+      if (shown) onToken?.(shown);
+    }
+  }
+  return stripThinking(raw).trim();
+}
+
+/** Restores the last model at startup (from the device cache, works offline). */
+export async function autoLoadBrain() {
+  const p = loadBrainPrefs();
+  if (!p.autoLoad || !p.modelId) return;
+  if (p.modelId.startsWith('imported:') || p.modelId.startsWith('native:')) {
+    try { await loadImportedBrain(p.modelId); } catch (error) {
+      // Keep the selected model and its file in the library; show the failure in UI.
+      console.warn('Could not auto-load the last local GGUF model:', error);
+    }
+    return;
+  }
+  const have = await downloadedModels();
+  if (have.includes(p.modelId)) await loadBrain(p.modelId).catch(() => undefined);
+}

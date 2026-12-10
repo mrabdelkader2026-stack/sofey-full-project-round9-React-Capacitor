@@ -1,0 +1,147 @@
+/**
+ * Stage 12: full Back up / Restore of the app's local data as one JSON file.
+ *
+ * Backs up every localStorage key that starts with "clara_" or "sofey_"
+ * (chats, memory, settings, theme, voice settings, skills, dialect, tasks...).
+ *
+ * Left out on purpose:
+ *  - secrets: Gmail token, Gemini key, and the web search key inside the
+ *    connector settings. Enter them again after a restore.
+ *  - offline model registry and the offline queue (model files are not in the
+ *    backup, so restoring a registry would point at files that may not exist).
+ * Not covered: downloaded model files, a custom avatar photo kept in the
+ * browser database.
+ */
+import { Capacitor } from '@capacitor/core';
+import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+
+const PREFIXES = ['clara_', 'sofey_'];
+const EXCLUDED = new Set([
+  'sofey_gmail_token_v1',
+  'clara_gemini_key_v1',
+  'clara_brain_v1',
+  'clara_offline_queue_v1',
+]);
+const CONNECTORS_KEY = 'sofey_connectors_v1';
+export const BACKUP_FORMAT = 'sofey-backup';
+
+export interface BackupFile {
+  format: typeof BACKUP_FORMAT;
+  version: 1;
+  createdAt: string;
+  items: Record<string, string>;
+}
+
+function allowedKey(k: string): boolean {
+  return PREFIXES.some((p) => k.startsWith(p)) && !EXCLUDED.has(k);
+}
+
+function scrub(key: string, value: string): string {
+  if (key !== CONNECTORS_KEY) return value;
+  try {
+    const parsed = JSON.parse(value);
+    if (parsed && parsed.webSearch) parsed.webSearch.apiKey = '';
+    return JSON.stringify(parsed);
+  } catch {
+    return '';
+  }
+}
+
+export function buildBackup(): BackupFile {
+  const items: Record<string, string> = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k || !allowedKey(k)) continue;
+    const v = localStorage.getItem(k);
+    if (v === null) continue;
+    items[k] = scrub(k, v);
+  }
+  return { format: BACKUP_FORMAT, version: 1, createdAt: new Date().toISOString(), items };
+}
+
+export interface BackupSummary {
+  keys: number;
+  messages: number;
+}
+
+export function summarize(b: BackupFile): BackupSummary {
+  let messages = 0;
+  try {
+    const raw = b.items['clara_messages_v1'];
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) messages = arr.length;
+    }
+  } catch {
+    // ignore
+  }
+  return { keys: Object.keys(b.items).length, messages };
+}
+
+/** Saves the backup file and opens the share sheet (phone) or downloads it (browser). */
+export async function exportBackup(): Promise<{ fileName: string; summary: BackupSummary }> {
+  const backup = buildBackup();
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  const fileName = `sofey-backup-${stamp}.json`;
+  const json = JSON.stringify(backup);
+  if (Capacitor.isNativePlatform()) {
+    const written = await Filesystem.writeFile({
+      path: fileName,
+      data: json,
+      directory: Directory.Cache,
+      encoding: Encoding.UTF8,
+    });
+    await Share.share({ title: 'Sofey backup', files: [written.uri], dialogTitle: 'Save your Sofey backup' });
+  } else {
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+  return { fileName, summary: summarize(backup) };
+}
+
+export function parseBackup(text: string): BackupFile {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('This file is not a Sofey backup (not valid JSON).');
+  }
+  const b = data as Partial<BackupFile>;
+  if (!b || b.format !== BACKUP_FORMAT || b.version !== 1 || !b.items || typeof b.items !== 'object') {
+    throw new Error('This file is not a Sofey backup.');
+  }
+  const items: Record<string, string> = {};
+  for (const [k, v] of Object.entries(b.items)) {
+    if (typeof v === 'string' && allowedKey(k)) items[k] = v;
+  }
+  if (Object.keys(items).length === 0) throw new Error('The backup has no data in it.');
+  return { format: BACKUP_FORMAT, version: 1, createdAt: String(b.createdAt || ''), items };
+}
+
+/** Writes the backup's keys over the current ones. Keys not in the backup stay as they are. */
+export function applyBackup(b: BackupFile): BackupSummary {
+  for (const [k, v] of Object.entries(b.items)) {
+    if (k === CONNECTORS_KEY) {
+      // keep the web search key that is on this phone, restore the rest
+      try {
+        const current = JSON.parse(localStorage.getItem(k) || '{}');
+        const incoming = JSON.parse(v);
+        if (incoming?.webSearch) {
+          incoming.webSearch.apiKey = current?.webSearch?.apiKey || '';
+          localStorage.setItem(k, JSON.stringify(incoming));
+          continue;
+        }
+      } catch {
+        // fall through to plain write
+      }
+    }
+    localStorage.setItem(k, v);
+  }
+  return summarize(b);
+}

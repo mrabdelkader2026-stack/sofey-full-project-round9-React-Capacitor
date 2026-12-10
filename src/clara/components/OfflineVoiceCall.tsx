@@ -1,0 +1,588 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, Mic, MicOff, PhoneOff, Settings, Volume2, AudioLines, X } from 'lucide-react';
+import { AvatarPortrait } from './AvatarPortrait';
+import { listenOnce, stopListening } from '../lib/listenOnce';
+import { speakOnDevice, stopDeviceSpeech } from '../lib/deviceSpeech';
+import { splitForTts } from '../lib/speechText';
+import { setSpeaking } from '../lib/looks';
+import { holdHandsFree, handsFreeIdle } from '../lib/handsFree';
+import { canInterrupt, runCallLoop, type CallLoopHandle } from '../lib/callLoop';
+import { isLikelyEcho, startBargeProbe } from '../lib/bargeIn';
+import { resetAudioFocus } from '../lib/audioFocus';
+import {
+  describeTiming,
+  nowMs,
+  recordBargeLatency,
+  recordFirstAudio,
+  saveTimingReport,
+  setTimingEnabled,
+  timingEnabled,
+} from '../lib/voiceTiming';
+import { clearCallSession, newCallId, restorableCallSession, saveCallSession, type CallSessionState } from '../lib/callSession';
+import { voiceFromCall } from '../lib/voicePhase';
+import type { LiveTranscriptEntry } from '../types';
+
+type Phase = 'starting' | 'listening' | 'thinking' | 'speaking' | 'error';
+const LABEL: Record<Phase, string> = {
+  starting: 'Connecting…',
+  listening: 'Listening…',
+  thinking: 'Thinking…',
+  speaking: 'Speaking…',
+  error: 'Voice problem',
+};
+
+const LISTEN_TIMEOUT_MS = 12000;
+const LISTEN_GRACE_MS = 1500;
+/** How often the call state is written to storage while it runs (a kill gives no warning). */
+const SESSION_WRITE_MS = 300;
+
+/**
+ * listenOnce with a ceiling, so a recogniser start the system dropped can never
+ * freeze the call on "Listening". On timeout we ask it to stop (which makes a real
+ * recogniser deliver what it heard so far) and give it a short grace before giving up.
+ */
+async function listenWithTimeout(lang: string): Promise<string> {
+  const p = listenOnce(lang);
+  p.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<'timeout'>((r) => { timer = setTimeout(() => r('timeout'), LISTEN_TIMEOUT_MS); });
+  try {
+    const first = await Promise.race([p, timeout]);
+    if (first !== 'timeout') return first;
+    void stopListening();
+    const late = await Promise.race([p, new Promise<string>((r) => setTimeout(() => r(''), LISTEN_GRACE_MS))]).catch(() => '');
+    return late;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Hands-free voice call that needs no server: listen -> Sofey answers (on-device
+ * model first) -> phone voice speaks sentence by sentence -> listen again, until
+ * you hang up. Talking over her cuts her off (barge-in) where the phone allows it,
+ * and the speaker button always does. Mute pauses the mic, never her.
+ *
+ * A call that is killed with the app comes back paused, with its conversation,
+ * and waits for Resume: a restored call must never hold the microphone.
+ */
+export const OfflineVoiceCall: React.FC<{
+  open: boolean;
+  name: string;
+  avatarSrc: string | null;
+  greeting: string;
+  onAsk: (text: string) => Promise<string | undefined>;
+  onHangUp: (transcript: LiveTranscriptEntry[]) => void;
+}> = ({ open, name, avatarSrc, greeting, onAsk, onHangUp }) => {
+  const [phase, setPhase] = useState<Phase>('starting');
+  const [lastHeard, setLastHeard] = useState('');
+  const [lastSaid, setLastSaid] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [muted, setMuted] = useState(false);
+  const [callLanguage, setCallLanguage] = useState(() => {
+    try { return localStorage.getItem('clara_call_language') || (navigator.language || 'en-US'); } catch { return navigator.language || 'en-US'; }
+  });
+  const alive = useRef(false);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const transcriptRef = useRef<LiveTranscriptEntry[]>([]);
+  const languageRef = useRef(callLanguage);
+  languageRef.current = callLanguage;
+  const askRef = useRef(onAsk);
+  askRef.current = onAsk;
+  const hangUpRef = useRef(onHangUp);
+  hangUpRef.current = onHangUp;
+
+  const loopRef = useRef<CallLoopHandle | null>(null);
+  // The greeting is frozen when the call opens. App.tsx builds it inline, so a
+  // parent re-render with a different string must not restart the call.
+  const greetingRef = useRef(greeting);
+  // Bumped to restart the loop on the same open call (retry, language change after an error).
+  // It only forces a restart: the greeting is gated by greetedRef below, so restarting never
+  // repeats it. Do not "clean this up" by dropping it from the effect deps (StrictMode bug).
+  const [attempt, setAttempt] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+  const [sheetOpen, setSheetOpen] = useState(false);
+
+  // True once this open cycle has started its first loop (and so spoken the greeting).
+  const greetedRef = useRef(false);
+
+  /* ---------------- a call that survived a kill ---------------- */
+
+  // Read once, on the first render with the call open. A restored call is shown
+  // paused: no loop, no recogniser, no hold on the mic until the user resumes.
+  const restoredInit = useRef<CallSessionState | null | undefined>(undefined);
+  if (restoredInit.current === undefined) restoredInit.current = open ? restorableCallSession() : null;
+  const [restored, setRestored] = useState<CallSessionState | null>(restoredInit.current ?? null);
+  const [resumePending, setResumePending] = useState<boolean>(Boolean(restoredInit.current));
+  const sessionIdRef = useRef<string>(restoredInit.current?.id || newCallId());
+  const startedAtRef = useRef<number>(restoredInit.current?.startedAt || Date.now());
+  const phaseRef = useRef<Phase>(phase);
+  phaseRef.current = phase;
+  const saveTimer = useRef<number | null>(null);
+  const lastSaveAt = useRef(0);
+  // When the user tapped (call open / resume) — the start of the first-audio measurement.
+  const firstAudioFrom = useRef<number | null>(null);
+
+  /* ---------------- barge-in + timing status (shown in the call sheet) ---------------- */
+
+  const [bargeState, setBargeState] = useState<'unknown' | 'on' | 'tap-only'>('unknown');
+  const [timingOn, setTimingOn] = useState(() => timingEnabled());
+  const [timingLine, setTimingLine] = useState(() => describeTiming());
+  const [timingPath, setTimingPath] = useState<string | null>(null);
+  const [timingText, setTimingText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      greetedRef.current = false; // a real close: the next open greets again
+      setRestored(null);
+      setResumePending(false);
+      setTimingPath(null);
+      setTimingText(null);
+      // The next open is a new call, not the one that just ended.
+      restoredInit.current = null;
+      sessionIdRef.current = newCallId();
+      startedAtRef.current = Date.now();
+      setElapsed(0);
+      return;
+    }
+    greetingRef.current = greeting;
+    transcriptRef.current = [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  /**
+   * Write the call to storage, throttled. Called on every transcript line, phase
+   * change, mute and language change, so a process kill loses at most the last
+   * few hundred milliseconds.
+   */
+  const persistCall = () => {
+    const write = () => {
+      saveTimer.current = null;
+      lastSaveAt.current = Date.now();
+      saveCallSession({
+        id: sessionIdRef.current,
+        open: true,
+        phase: phaseRef.current,
+        voicePhase: voiceFromCall(phaseRef.current),
+        lang: languageRef.current,
+        muted: mutedRef.current,
+        startedAt: startedAtRef.current,
+        transcript: transcriptRef.current.map((t) => ({ role: t.role, text: t.text })),
+      });
+    };
+    if (saveTimer.current !== null) return;
+    const since = Date.now() - lastSaveAt.current;
+    if (since >= SESSION_WRITE_MS) write();
+    else saveTimer.current = window.setTimeout(write, SESSION_WRITE_MS - since);
+  };
+
+  useEffect(() => () => {
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    alive.current = true;
+    // A restored call is only being displayed: it must not touch the mic at all.
+    if (resumePending) {
+      // A call that is only being displayed is not a running call: nothing here
+      // may hold the microphone or keep hands-free parked.
+      alive.current = false;
+      // Resuming continues the conversation; it does not greet the user again.
+      greetedRef.current = true;
+      const s = restored;
+      if (s) {
+        transcriptRef.current = s.transcript.map((t, i) => ({ id: `restored-${i}-${t.role}`, role: t.role, text: t.text }));
+        const lastUser = [...s.transcript].reverse().find((t) => t.role === 'user');
+        const lastHer = [...s.transcript].reverse().find((t) => t.role === 'assistant');
+        if (lastUser) setLastHeard(lastUser.text);
+        if (lastHer) setLastSaid(lastHer.text);
+        setMuted(Boolean(s.muted));
+        startedAtRef.current = s.startedAt;
+        setElapsed(Math.max(0, Math.floor((Date.now() - s.startedAt) / 1000)));
+      }
+      return;
+    }
+    // Own the one Android recogniser for the whole call: hands-free is parked until hang-up.
+    const releaseHold = holdHandsFree('call');
+    let parked = false;
+    // Set by the loop's own silence count (see onSilence below); spoken before the next listen.
+    let nudgePending = false;
+    const FALLBACK = "Sorry, I didn't catch that. Say it again?";
+    const NUDGE = "I'm still here whenever you want to talk.";
+    const remember = (role: 'user' | 'assistant', text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      transcriptRef.current = [
+        ...transcriptRef.current,
+        { id: `call-${Date.now()}-${role}`, role, text: clean },
+      ];
+      persistCall();
+    };
+    // The language is the full BCP-47 tag (en-US, ar-EG, ...), read fresh every turn.
+    const speakChunk = (chunk: string) => {
+      if (firstAudioFrom.current !== null) {
+        recordFirstAudio(firstAudioFrom.current, nowMs());
+        firstAudioFrom.current = null;
+      }
+      return speakOnDevice(chunk, { language: languageRef.current });
+    };
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    // Start in a microtask. React StrictMode mounts, cleans up and mounts again in one
+    // synchronous pass; the cleanup cancels the first start, so the greeting is spoken once.
+    let cancelled = false;
+    const start = () => {
+      if (cancelled) return;
+      // Greet once per open cycle; retries and language restarts do not repeat it.
+      const opening = greetedRef.current ? '' : greetingRef.current;
+      greetedRef.current = true;
+      setError(null);
+      setPhase('starting');
+      firstAudioFrom.current = nowMs();
+      if (opening) {
+        setLastSaid(opening);
+        remember('assistant', opening);
+      }
+      loopRef.current = runCallLoop({
+        lang: languageRef.current,
+        opening,
+        // Barge-in on: the probe below reports partial words, so talking over her
+        // stops her without waiting for a final transcript or for the brain.
+        bargeIn: true,
+        bargeProbe: ({ onSpeech, onUnavailable }) => {
+          const probe = startBargeProbe({
+            lang: languageRef.current,
+            onSpeech,
+            onUnavailable: (reason) => {
+              setBargeState('tap-only');
+              onUnavailable?.(reason);
+            },
+          });
+          if (!probe.available) setBargeState('tap-only');
+          else setBargeState((s) => (s === 'tap-only' ? s : 'on'));
+          return probe;
+        },
+        isEcho: isLikelyEcho,
+        onBargeUnavailable: () => setBargeState('tap-only'),
+        // Mute here means "mic off": the loop waits instead of listening. She is never silenced by it.
+        isMuted: () => false,
+        listen: async () => {
+          while (alive.current && mutedRef.current) await sleep(250);
+          if (!alive.current) return '';
+          // Speak the nudge before the mic opens, so she never hears herself.
+          if (nudgePending) {
+            nudgePending = false;
+            setLastSaid(NUDGE);
+            remember('assistant', NUDGE);
+            setSpeaking(true);
+            try { await speakChunk(NUDGE); } finally { setSpeaking(false); }
+            if (!alive.current) return '';
+          }
+          if (!parked) {
+            // Wait for hands-free to finish parking before touching the one recogniser.
+            await handsFreeIdle();
+            parked = true;
+            if (!alive.current) return '';
+          }
+          const heard = await listenWithTimeout(languageRef.current);
+          if (!alive.current || mutedRef.current) return '';
+          return heard;
+        },
+        stopListening: () => { void stopListening(); },
+        // The loop owns the silence count: it sees both an empty result and a "no match"
+        // error, which is how Android usually reports "nobody said anything". Nudge on
+        // every third silent turn. There is no second counter in this component.
+        onSilence: (consecutive) => {
+          if (consecutive % 3 === 0) nudgePending = true;
+        },
+        ask: async (text) => {
+          try {
+            return (await askRef.current(text)) || FALLBACK;
+          } catch {
+            return FALLBACK;
+          }
+        },
+        speak: speakChunk,
+        stopSpeaking: (reason) => {
+          // The barge-in number the handoff asks for: first speech callback ->
+          // audio actually stopped (the platform's own stop() resolving).
+          const detected = nowMs();
+          const stopped = stopDeviceSpeech();
+          if (reason === 'barge') {
+            void stopped.then(() => recordBargeLatency(detected, nowMs())).catch(() => undefined);
+          }
+        },
+        split: splitForTts,
+        maxChunk: 220,
+        onPhase: (next, detail) => {
+          setPhase(next);
+          setSpeaking(next === 'speaking');
+          if (next === 'error') setError(detail || 'Voice call failed.');
+          else if (next === 'listening') setError(null);
+          persistCall();
+        },
+        onHeard: (text) => {
+          setLastHeard(text);
+          remember('user', text);
+        },
+        onReply: (text) => {
+          setLastSaid(text);
+          remember('assistant', text);
+        },
+      });
+    };
+    queueMicrotask(start);
+    return () => {
+      cancelled = true;
+      releaseHold();
+      alive.current = false;
+      loopRef.current?.stop();
+      loopRef.current = null;
+      void stopListening();
+      void stopDeviceSpeech();
+      setSpeaking(false);
+      // A probe still open at teardown would otherwise leave her voice ducked.
+      resetAudioFocus();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, attempt, resumePending]);
+
+  // Unmuting mid-listen restarts the recognizer cleanly; muting stops it.
+  useEffect(() => {
+    if (!open) return;
+    if (muted) void stopListening();
+    persistCall();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [muted, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setElapsed((e) => (e > 0 ? e : Math.max(0, Math.floor((Date.now() - startedAtRef.current) / 1000))));
+    const t = window.setInterval(() => setElapsed((e) => e + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [open]);
+
+  if (!open) return null;
+
+  const paused = resumePending;
+
+  const interrupt = () => {
+    loopRef.current?.interrupt();
+  };
+
+  const hangUp = () => {
+    // Silence her and the recogniser first, then hand over the transcript.
+    alive.current = false;
+    loopRef.current?.stop();
+    loopRef.current = null;
+    void stopListening();
+    void stopDeviceSpeech();
+    setSpeaking(false);
+    clearCallSession();
+    if (saveTimer.current !== null) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    hangUpRef.current(transcriptRef.current);
+  };
+  const retry = () => setAttempt((a) => a + 1);
+
+  /** Resume a restored call: from here on it is a real call again, and it saves again. */
+  const resume = () => {
+    firstAudioFrom.current = nowMs();
+    setRestored(null);
+    setResumePending(false);
+    setAttempt((a) => a + 1);
+  };
+
+  const toggleTiming = (on: boolean) => {
+    setTimingEnabled(on);
+    setTimingOn(on);
+    setTimingLine(describeTiming());
+  };
+
+  const saveTimings = async () => {
+    const res = await saveTimingReport();
+    setTimingPath(res.path);
+    setTimingText(res.path ? null : res.text);
+    setTimingLine(describeTiming());
+  };
+
+  const timer = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
+  const stateLabel = paused ? 'Paused' : muted ? 'Muted' : phase === 'listening' ? 'Listening' : phase === 'speaking' ? 'Speaking' : phase === 'thinking' ? 'Thinking' : phase === 'error' ? 'Issue' : 'Connecting';
+  const stateColor = paused ? '#94a3b8' : phase === 'error' ? '#f43f5e' : muted ? '#94a3b8' : phase === 'speaking' ? '#22d3ee' : phase === 'thinking' ? '#fbbf24' : '#34d399';
+  const warm = paused || phase !== 'speaking';
+  const ringA = warm ? '#ff8a7a' : '#5eead4';
+  const ringB = warm ? '#ffc58a' : '#f5d77a';
+  const glow = warm ? 'rgba(255,140,110,0.22)' : 'rgba(80,220,210,0.22)';
+  // Single-language captions: the most recent line, whoever said it.
+  const showHer = phase === 'speaking' || !lastHeard;
+  const capText = showHer ? lastSaid : lastHeard;
+  const capWho = showHer ? name : 'You';
+  const isAr = /[\u0600-\u06FF]/.test(capText || '');
+  const setLang = (code: string) => {
+    setCallLanguage(code);
+    try { localStorage.setItem('clara_call_language', code); } catch {}
+    persistCall();
+    // A dead (error) screen restarts in the new language instead of staying dead.
+    if (phase === 'error') setAttempt((a) => a + 1);
+  };
+  const enOn = callLanguage.startsWith('en');
+  const arOn = callLanguage.startsWith('ar');
+  const dockBtn = 'w-12 h-12 rounded-full grid place-items-center border border-white/10 bg-white/10 text-white active:scale-95 transition';
+  const restoredLines = restored ? restored.transcript.slice(-4) : [];
+
+  return (
+    <div className="fixed inset-0 z-[70] text-slate-100 overflow-hidden" style={{ background: '#0B0A10' }} role="dialog" aria-label={`Voice call with ${name}`}>
+      <div className="absolute inset-x-0 top-0 h-[80%] pointer-events-none" aria-hidden="true">
+        <div className="absolute inset-0" style={{ background: `radial-gradient(ellipse at 50% 40%, ${glow} 0%, transparent 62%)` }} />
+        <div className={`absolute inset-x-0 top-0 bottom-0 overflow-hidden ${phase === 'speaking' ? 'clara-speaking' : ''}`} style={{ WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)' }}>
+          <AvatarPortrait src={avatarSrc} name={name} sizeClass="w-full h-full" roundedClass="rounded-none" />
+        </div>
+        <svg viewBox="0 0 300 400" preserveAspectRatio="none" className={`absolute left-[9%] top-[14%] w-[82%] h-[44%] ${phase === 'speaking' || phase === 'listening' ? 'sofey-halo-live' : ''}`}>
+          <defs>
+            <linearGradient id="offHaloG" x1="0" x2="1" y1="0" y2="1">
+              <stop offset="0" stopColor={ringA} />
+              <stop offset="1" stopColor={ringB} />
+            </linearGradient>
+          </defs>
+          <g fill="none" strokeLinecap="round">
+            <ellipse cx="150" cy="200" rx="140" ry="190" stroke="url(#offHaloG)" strokeWidth="1.6" opacity="0.85" className="sofey-halo-a" vectorEffect="non-scaling-stroke" />
+            <ellipse cx="150" cy="200" rx="146" ry="180" stroke="url(#offHaloG)" strokeWidth="1.2" opacity="0.6" className="sofey-halo-b" vectorEffect="non-scaling-stroke" />
+          </g>
+        </svg>
+      </div>
+      <div className="absolute inset-x-0 bottom-0 h-[48%] pointer-events-none" style={{ background: 'linear-gradient(to top,#0B0A10 35%,rgba(11,10,16,0))' }} aria-hidden="true" />
+      <style>{`
+        @keyframes sofeyHaloA{0%{transform:rotate(-3deg) scale(1)}50%{transform:rotate(3deg) scale(1.03)}100%{transform:rotate(-3deg) scale(1)}}
+        @keyframes sofeyHaloB{0%{transform:rotate(4deg) scale(1.02)}50%{transform:rotate(-4deg) scale(0.98)}100%{transform:rotate(4deg) scale(1.02)}}
+        @keyframes sofeyBreath{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
+        .sofey-halo-a{transform-origin:150px 200px;animation:sofeyHaloA 6s ease-in-out infinite}
+        .sofey-halo-b{transform-origin:150px 200px;animation:sofeyHaloB 8s ease-in-out infinite}
+        .sofey-halo-live{animation:sofeyBreath 2.4s ease-in-out infinite}
+        @media (prefers-reduced-motion: reduce){.sofey-halo-a,.sofey-halo-b,.sofey-halo-live{animation:none}}
+      `}</style>
+
+      <div className="absolute inset-x-0 top-0 z-10 px-4 pt-[max(14px,env(safe-area-inset-top))] flex items-start justify-between">
+        <button type="button" onClick={hangUp} aria-label="Back (ends the call)" className="w-11 h-11 rounded-full grid place-items-center bg-white/10 border border-white/10">
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+        <div className="flex flex-col items-center gap-1.5 pt-0.5">
+          <h2 className="text-2xl font-display font-bold text-white leading-none">{name}</h2>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs text-slate-200 tabular-nums" role="status">
+            <span className="w-2 h-2 rounded-full" style={{ background: stateColor }} />
+            {timer} · {stateLabel}
+          </span>
+        </div>
+        <button type="button" onClick={() => { setTimingLine(describeTiming()); setSheetOpen(true); }} aria-label="Call settings" className="w-11 h-11 rounded-full grid place-items-center bg-white/10 border border-white/10">
+          <Settings className="w-5 h-5" />
+        </button>
+      </div>
+
+      <div className="absolute inset-x-0 bottom-[104px] z-10 px-4 space-y-2.5">
+        {paused && (
+          <div role="status" className="rounded-2xl bg-sky-950/70 border border-sky-800 px-3.5 py-2.5 text-xs text-sky-100">
+            <p className="font-semibold">Call restored</p>
+            <p className="mt-0.5 text-sky-200/90">The app closed while this call was open. Nothing is listening until you tap Resume.</p>
+            {restoredLines.length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {restoredLines.map((t, i) => (
+                  <li key={`${i}-${t.role}`} className="text-[12px] leading-snug text-sky-100/80">
+                    <span className="text-sky-300/80">{t.role === 'user' ? 'You' : name}: </span>
+                    {t.text}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={resume} className="min-h-[44px] px-5 rounded-full bg-white/15 border border-white/20 text-sm font-semibold text-white">Resume</button>
+              <button type="button" onClick={hangUp} className="min-h-[44px] px-5 rounded-full bg-white/10 border border-white/15 text-sm text-slate-200">End call</button>
+            </div>
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="rounded-2xl bg-rose-950/80 border border-rose-800 px-3.5 py-2.5 text-xs text-rose-200 text-center">
+            <p>{error}</p>
+            {phase === 'error' && (
+              <button type="button" onClick={retry} className="mt-2 min-h-[44px] px-5 rounded-full bg-white/15 border border-white/20 text-sm font-semibold text-white">Try again</button>
+            )}
+          </div>
+        )}
+        {!paused && (
+          <div className="rounded-[24px] bg-white/10 border border-white/10 backdrop-blur-md px-4 py-3">
+            <div className="overflow-hidden space-y-1.5" style={{ maxHeight: 112, WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 18px)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 18px)' }}>
+              {capText ? (
+                <>
+                  <p className="text-[10px] uppercase tracking-wide text-slate-400">{capWho}</p>
+                  <p dir="auto" lang={isAr ? 'ar' : undefined} className={`text-[15px] leading-snug ${isAr ? 'text-amber-100/90' : 'text-white'}`}>{capText}</p>
+                </>
+              ) : (
+                <p className="text-xs text-slate-400 text-center py-3">Captions appear here as you talk.</p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="absolute inset-x-0 bottom-0 z-10 px-3 pb-[max(14px,env(safe-area-inset-bottom))]">
+        <div className="mx-auto max-w-md flex items-center justify-between gap-1.5 rounded-full bg-white/10 border border-white/10 backdrop-blur-md px-3 py-2.5">
+          <div className="flex rounded-full bg-black/30 p-0.5 text-[11px] font-semibold" role="group" aria-label="Call language">
+            <button type="button" aria-pressed={enOn} onClick={() => setLang('en-US')} className={`px-2.5 py-1.5 rounded-full ${enOn ? 'bg-white/20 text-white' : 'text-slate-400'}`}>EN</button>
+            <button type="button" aria-pressed={arOn} onClick={() => setLang('ar-EG')} className={`px-2.5 py-1.5 rounded-full ${arOn ? 'bg-white/20 text-white' : 'text-slate-400'}`}>AR</button>
+          </div>
+          <button type="button" onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={muted} className={`${dockBtn} ${muted ? '!bg-amber-500 !text-slate-950' : ''}`}>
+            {muted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+          </button>
+          <button type="button" onClick={hangUp} aria-label="Hang up" style={{ background: '#ef4444' }} className="w-[72px] h-[72px] -my-3 rounded-full text-white grid place-items-center shadow-lg shadow-rose-900/50 active:scale-95 transition">
+            <span className="flex flex-col items-center gap-0.5 text-[10px] font-semibold"><PhoneOff className="w-6 h-6" />End Call</span>
+          </button>
+          <button type="button" onClick={interrupt} disabled={paused || !canInterrupt(phase)} aria-label="Interrupt her" title={bargeState === 'tap-only' ? 'This phone cannot listen while she speaks, so tapping here is how you stop her' : 'Stop her mid-reply'} className={`${dockBtn} disabled:opacity-40`}>
+            <Volume2 className="w-5 h-5" />
+          </button>
+          <div className={`${dockBtn} relative`} role="img" aria-label="Hands-free listening" title={bargeState === 'tap-only' ? 'Hands-free: she listens again after each reply. Talk-over needs tap on this phone.' : 'Hands-free: talk over her to interrupt, she listens again after each reply'}>
+            <AudioLines className="w-5 h-5" />
+            <span className="absolute -bottom-1 -right-1 text-[8px] font-bold rounded-full bg-slate-700 px-1 py-px">VAD</span>
+          </div>
+        </div>
+      </div>
+
+      {sheetOpen && (
+        <div className="absolute inset-0 z-20 flex flex-col justify-end bg-black/60" onClick={() => setSheetOpen(false)}>
+          <div className="rounded-t-[28px] bg-[#16141f] border-t border-white/10 px-5 pt-4 pb-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-white">Call settings</h3>
+              <button type="button" onClick={() => setSheetOpen(false)} aria-label="Close" className="w-9 h-9 rounded-full grid place-items-center bg-white/10"><X className="w-4 h-4" /></button>
+            </div>
+            <label className="text-xs text-slate-300 flex items-center justify-between gap-3">
+              Call language
+              <select value={callLanguage} onChange={(e) => setLang(e.target.value)} className="rounded-lg bg-white/10 border border-white/20 px-2 py-1 min-h-[40px] text-white">
+                <option className="text-slate-900" value="en-US">English</option>
+                <option className="text-slate-900" value="ar-EG">العربية (مصرى)</option>
+                <option className="text-slate-900" value="ar-SA">العربية</option>
+                <option className="text-slate-900" value="fr-FR">Français</option>
+              </select>
+            </label>
+            <p className="text-[11px] text-slate-400">On-device engine. Works offline and uses your phone's installed speech services. Captions show one language, as spoken. VAD is a status badge: she listens again after each reply.</p>
+            <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 space-y-1.5">
+              <p className="text-[11px] text-slate-300">
+                Talk-over: <span className="font-semibold text-white">{bargeState === 'tap-only' ? 'tap only on this phone' : bargeState === 'on' ? 'on' : 'not tried yet'}</span>
+              </p>
+              <label className="flex items-center justify-between gap-3 text-[11px] text-slate-300">
+                Record voice timings (debug)
+                <input type="checkbox" checked={timingOn} onChange={(e) => toggleTiming(e.target.checked)} aria-label="Record voice timings" className="h-4 w-4" />
+              </label>
+              <p className="text-[11px] text-slate-400">{timingLine}</p>
+              <button type="button" onClick={saveTimings} className="min-h-[38px] px-3 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-white">Save timing file</button>
+              {timingPath && <p className="text-[11px] text-emerald-300">Saved to {timingPath}</p>}
+              {timingText && (
+                <textarea readOnly value={timingText} aria-label="Voice timing report" className="w-full h-28 rounded-lg bg-black/40 border border-white/10 p-2 text-[10px] text-slate-200" />
+              )}
+              <p className="text-[10px] text-slate-500">Recorded, not claimed: the numbers are what the app can see from JavaScript. Judge the pass lines on the phone.</p>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
