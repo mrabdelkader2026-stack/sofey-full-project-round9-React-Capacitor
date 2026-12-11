@@ -58,7 +58,7 @@ export const OfflineBrainCard: React.FC<{ personaName: string; online: boolean }
   return (
     <section className={card} aria-labelledby="brain-h">
       <h3 id="brain-h" className="font-display font-semibold flex items-center gap-2">
-        <Cpu className="w-5 h-5 text-sky-500" /> Full offline AI
+        <Cpu className="w-5 h-5 text-amber-600" /> Full offline AI
       </h3>
       <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
         Import a GGUF model from this device. Imported files stay in this device's private library; copy and import a model separately on each device. Once a compatible model is loaded, {personaName} can reply locally without internet.
@@ -72,8 +72,8 @@ export const OfflineBrainCard: React.FC<{ personaName: string; online: boolean }
           <span className="text-slate-500">Not loaded. Until a model is ready, simple built-in replies are used.</span>
         )}
       </p>
-      {nativeAndroid && <button type="button" onClick={() => void chooseNativeModel()} disabled={!!busy} className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-sky-400 p-3 text-sm font-medium text-sky-700 dark:text-sky-300 disabled:opacity-50">{busy === 'native-import' ? 'Copying model into private storage…' : 'Import GGUF using Android file picker'}</button>}
-      <label className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-dashed border-sky-400 p-3 text-sm font-medium text-sky-700 dark:text-sky-300 cursor-pointer">
+      {nativeAndroid && <button type="button" onClick={() => void chooseNativeModel()} disabled={!!busy} className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-amber-500 p-3 text-sm font-medium text-[#2a1707] dark:text-amber-200 disabled:opacity-50">{busy === 'native-import' ? 'Copying model into private storage…' : 'Import GGUF using Android file picker'}</button>}
+      <label className="mt-3 flex items-center justify-center gap-2 rounded-xl border border-dashed border-amber-500 p-3 text-sm font-medium text-[#2a1707] dark:text-amber-200 cursor-pointer">
         <Download className="w-4 h-4" /> Import your GGUF file from this device (saved privately here)
         <input type="file" accept=".gguf,application/octet-stream" className="sr-only" onChange={(e) => { void chooseLocalModel(e.target.files?.[0]); e.currentTarget.value = ''; }} />
       </label>
@@ -84,8 +84,8 @@ export const OfflineBrainCard: React.FC<{ personaName: string; online: boolean }
           <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">Your imported GGUF models · stored on this device</p>
           {imported.map((m) => { const active = loaded === m.id; const assessment = assessImportedModel(m.size); const needsNative = !m.nativePath && assessment.isAndroid && !assessment.wasmLoadRecommended; return (
             <div key={m.id} className={`rounded-xl border p-3 flex items-center justify-between gap-2 ${active ? 'border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20' : 'border-slate-200 dark:border-slate-800'}`}>
-              <div className="min-w-0"><p className="text-sm font-semibold truncate">{m.name} {active && <CheckCircle2 className="inline w-4 h-4 text-emerald-500" />}</p><p className="text-xs text-slate-500">{(m.size / 1073741824).toFixed(2)} GB · saved locally</p>{assessment.warning && <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">{assessment.warning}</p>}{m.nativePath && <p className="mt-1 text-[11px] text-sky-700 dark:text-sky-300">Stored in private app storage · native llama.cpp engine</p>}</div>
-              <div className="flex gap-1 shrink-0">{active ? <button type="button" onClick={() => unloadBrain()} className="min-h-[34px] px-3 rounded-full border text-xs">Unload</button> : <button type="button" disabled={!!busy || needsNative} title={needsNative ? 'Import using the Android native file picker to attempt native llama.cpp loading' : 'Attempt loading this local model with the native engine'} onClick={async () => { setBusy(m.id); setError(null); setProgress(0); try { await loadImportedBrain(m.id, setProgress); } catch (e) { setError(e instanceof Error ? e.message : 'Could not load this model.'); } finally { setBusy(null); } }} className="min-h-[34px] px-3 rounded-full bg-sky-500 disabled:opacity-50 text-white text-xs">{busy === m.id ? 'Loading…' : needsNative ? 'Native engine needed' : 'Try loading'}</button>}<button type="button" aria-label={`Delete ${m.name}`} onClick={() => void removeImportedBrain(m.id)} className="min-h-[34px] px-2 rounded-full border text-slate-500"><Trash2 className="w-3.5 h-3.5" /></button></div>
+              <div className="min-w-0"><p className="text-sm font-semibold truncate">{m.name} {active && <CheckCircle2 className="inline w-4 h-4 text-emerald-500" />}</p><p className="text-xs text-slate-500">{(m.size / 1073741824).toFixed(2)} GB · saved locally</p>{assessment.warning && <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">{assessment.warning}</p>}{m.nativePath && <p className="mt-1 text-[11px] text-[#2a1707] dark:text-amber-200">Stored in private app storage · native llama.cpp engine</p>}</div>
+              <div className="flex gap-1 shrink-0">{active ? <button type="button" onClick={() => unloadBrain()} className="min-h-[34px] px-3 rounded-full border text-xs">Unload</button> : <button type="button" disabled={!!busy || needsNative} title={needsNative ? 'Import using the Android native file picker to attempt native llama.cpp loading' : 'Attempt loading this local model with the native engine'} onClick={async () => { setBusy(m.id); setError(null); setProgress(0); try { await loadImportedBrain(m.id, setProgress); } catch (e) { setError(e instanceof Error ? e.message : 'Could not load this model.'); } finally { setBusy(null); } }} className="min-h-[34px] px-3 rounded-full bg-amber-500 disabled:opacity-50 text-white text-xs">{busy === m.id ? 'Loading…' : needsNative ? 'Native engine needed' : 'Try loading'}</button>}<button type="button" aria-label={`Delete ${m.name}`} onClick={() => void removeImportedBrain(m.id)} className="min-h-[34px] px-2 rounded-full border text-slate-500"><Trash2 className="w-3.5 h-3.5" /></button></div>
             </div>
           ); })}
         </div>
@@ -106,7 +106,7 @@ export const OfflineBrainCard: React.FC<{ personaName: string; online: boolean }
                 </div>
                 <div className="flex gap-1 shrink-0">
                   {!isLoaded && (
-                    <button type="button" disabled={!!busy || (!isHave && !online)} onClick={() => get(m.id)} className="min-h-[34px] px-3 rounded-full bg-sky-500 disabled:opacity-50 text-white text-xs inline-flex items-center gap-1">
+                    <button type="button" disabled={!!busy || (!isHave && !online)} onClick={() => get(m.id)} className="min-h-[34px] px-3 rounded-full bg-amber-500 disabled:opacity-50 text-white text-xs inline-flex items-center gap-1">
                       {busy === m.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                       {isHave ? 'Use' : 'Download'}
                     </button>
@@ -124,7 +124,7 @@ export const OfflineBrainCard: React.FC<{ personaName: string; online: boolean }
               {busy === m.id && (
                 <div className="mt-2">
                   <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    <div className="h-full bg-sky-500 transition-all" style={{ width: `${Math.round(progress * 100)}%` }} />
+                    <div className="h-full bg-amber-500 transition-all" style={{ width: `${Math.round(progress * 100)}%` }} />
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">{progress < 1 ? `Downloading ${Math.round(progress * 100)}%. Use Wi-Fi.` : 'Warming up her brain...'}</p>
                 </div>
