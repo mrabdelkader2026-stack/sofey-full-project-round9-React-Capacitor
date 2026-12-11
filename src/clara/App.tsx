@@ -97,6 +97,7 @@ import { autoLoadBrain, BRAIN_MODELS, brainModelId, brainReady, brainReply, stri
 import { ENGINE_ROUTING_EVENT, activeEngine, enginePillLabel, loadEngineRouting, setEngineRouting } from './lib/engineRouting';
 import { EngineSheet } from './components/EngineSheet';
 import { PersonaHubView } from './components/PersonaHubView';
+import { PersonaStudioView } from './components/PersonaStudioView';
 import { MemoryView } from './components/MemoryView';
 import { DIALECT_EVENT, dialectPromptLine, dialectSpeechLanguage, loadDialect } from './lib/dialect';
 import {
@@ -2208,25 +2209,17 @@ export default function App() {
         {activeTab === 'partner' && renderGf('all')}
 
         {/* Persona tab: her look, tone, voice, personas, story and behavior. Memory lives in Settings. */}
-        {activeTab === 'persona' &&
-          renderGf('persona', {
-            slotTop: (
-              <HearHerNow
-                name={profile.name}
-                playing={playingMessageId === 'hear-her-en' || playingMessageId === 'hear-her-ar'}
-                onSpeak={(t, id) => void playSpeech(t, id)}
-                onStop={stopSpeech}
-              />
-            ),
-            slotAfterLooks: (
-              <>
-                <MoodPackCard />
-                <PersonasCard profile={profile} onUpdateProfile={(patch) => setProfile((p) => ({ ...p, ...patch }))} />
-                <ToneCard profile={profile} onUpdateProfile={(patch) => setProfile((p) => ({ ...p, ...patch }))} />
-              </>
-            ),
-            slotBottom: <BehaviorCard personaName={profile.name} onUpdateProfile={(patch) => setProfile((p) => ({ ...p, ...patch }))} />,
-          })}
+        {activeTab === 'persona' && (
+          <PersonaStudioView
+            profile={profile}
+            avatarSrc={avatarSrc}
+            online={online}
+            nickname={(partner as { nickname?: string }).nickname || ''}
+            onUpdateProfile={(patch) => setProfile((p) => ({ ...p, ...patch }))}
+            onRename={(nextName) => setProfile((p) => ({ ...p, name: nextName }))}
+            onBeforePreview={stopSpeech}
+          />
+        )}
 
         {activeTab === 'companion' && (
           <CompanionSettingsView
@@ -2538,4 +2531,4 @@ export default function App() {
       />
     </div>
   );
-}
+        }
