@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 import { herMoodToday } from './bond';
 import { loadClipOverrides } from './personaExtras';
+import { customClipUrl } from './customClips';
 
 export type Expression =
   | 'idle'
@@ -35,7 +36,7 @@ export interface Look {
 // Only list animated looks whose complete media set is bundled in the app.
 // Additional looks can be added here when their own clips and poster are included.
 export const LOOKS: Look[] = [
-  { id: 'sofia', name: 'Sofey', vibe: 'Calm, warm and expressive', clips: ['idle', 'calm', 'happy'] },
+  { id: 'sofia', name: 'Sofey', vibe: 'Calm, warm and expressive', clips: ['idle', 'calm', 'happy', 'joyful', 'thinking', 'affectionate', 'shy', 'flirty'] },
 ];
 
 /** Which clip to use when a look has no clip for an expression. */
@@ -84,6 +85,9 @@ export const EXPRESSION_FX: Record<Expression, { rate: number; blush?: boolean; 
 
 const BASE = (import.meta as ImportMeta & { env: Record<string, string> }).env.BASE_URL || '/';
 export function clipUrl(lookId: string, expr: Expression): string {
+  // A clip he added from the phone always wins over the bundled one.
+  const custom = customClipUrl(`expression:${expr}`);
+  if (custom) return custom;
   const look = LOOKS.find((l) => l.id === lookId);
   const ov = loadClipOverrides()[expr] as Expression | undefined;
   const chosen = (look && ov && look.clips.includes(ov) ? ov : look && FALLBACK[expr].find((e) => look.clips.includes(e))) || 'idle';
@@ -137,6 +141,32 @@ let speakingNow = false;
 const exprListeners = new Set<() => void>();
 const notify = () => exprListeners.forEach((fn) => fn());
 
+/**
+ * Which clip each of her four moods plays. He picks these in Persona, so the
+ * mapping lives in storage rather than in code; anything unset falls back to
+ * MOOD_TO_EXPR below.
+ */
+const MOOD_CLIPS_KEY = 'clara_mood_clips_v1';
+export function loadMoodClips(): Record<string, Expression> {
+  try {
+    const raw = localStorage.getItem(MOOD_CLIPS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, Expression>) : {};
+  } catch {
+    return {};
+  }
+}
+export function setMoodClip(mood: string, expr: Expression | null) {
+  const map = loadMoodClips();
+  if (expr) map[mood] = expr;
+  else delete map[mood];
+  try {
+    localStorage.setItem(MOOD_CLIPS_KEY, JSON.stringify(map));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 const MOOD_TO_EXPR: Record<string, Expression> = {
   Cheerful: 'happy',
   Dreamy: 'calm',
@@ -151,7 +181,10 @@ const MOOD_TO_EXPR: Record<string, Expression> = {
 export function baseExpression(d = new Date()): Expression {
   const h = d.getHours();
   if (h >= 23 || h < 5) return 'sleepy';
-  return MOOD_TO_EXPR[herMoodToday(d).mood] || 'idle';
+  const mood = herMoodToday(d).mood;
+  const chosen = loadMoodClips()[mood];
+  if (chosen) return chosen;
+  return MOOD_TO_EXPR[mood] || 'idle';
 }
 
 export function currentExpression(): Expression {
