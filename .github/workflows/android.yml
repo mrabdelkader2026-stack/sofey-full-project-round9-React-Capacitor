@@ -27,7 +27,6 @@ jobs:
         run: |
           set -x
           echo "ANDROID_HOME=$ANDROID_HOME"
-          ls "$ANDROID_HOME/cmdline-tools" || true
           SDKM=$(command -v sdkmanager || find "$ANDROID_HOME" -name sdkmanager -type f | head -1)
           echo "sdkmanager: $SDKM"
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
@@ -52,9 +51,26 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x android/gradlew
 
+      - name: Warm the Gradle wrapper (retries the distribution download)
+        working-directory: android
+        run: |
+          for i in 1 2 3 4 5; do
+            if ./gradlew --version; then echo "wrapper ready"; exit 0; fi
+            echo "gradle wrapper download attempt $i failed, retrying in 20s"
+            sleep 20
+          done
+          echo "gradle wrapper download kept failing"
+          exit 1
+
       - name: Assemble debug APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          for i in 1 2 3; do
+            if ./gradlew assembleDebug --no-daemon --stacktrace; then exit 0; fi
+            echo "assembleDebug attempt $i failed, retrying in 20s"
+            sleep 20
+          done
+          exit 1
 
       - name: Upload the APK
         uses: actions/upload-artifact@v4
