@@ -72,20 +72,20 @@ export const LooksCard: React.FC<{ personaName: string; photoSrc: string | null;
         type="button"
         onClick={() => choose(id)}
         aria-pressed={on}
-        className={`relative text-left rounded-2xl overflow-hidden border-2 ${on ? 'border-transparent sofey-selected' : 'border-transparent'} bg-slate-100 dark:bg-slate-800 min-w-0`}
+        className={`rounded-xl overflow-hidden border-2 text-left bg-slate-100 dark:bg-slate-800 min-w-0 ${on ? 'border-amber-500' : 'border-transparent'}`}
       >
-        <div className="aspect-[3/4] w-full bg-slate-200 dark:bg-slate-700">
+        <span className="relative block w-full overflow-hidden bg-slate-200 dark:bg-slate-700" style={{ height: 128 }}>
           {img && <img src={img} alt="" loading="lazy" className="w-full h-full object-cover object-[50%_20%]" />}
-        </div>
-        <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/75 to-transparent text-white">
-          <p className="text-xs font-semibold leading-tight truncate">{label}</p>
-          <p className="text-[10px] leading-tight opacity-85 truncate">{sub}</p>
-        </div>
-        {on && (
-          <span className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-amber-600 text-white grid place-items-center ring-2 ring-white">
-            <Check className="w-3.5 h-3.5" />
-          </span>
-        )}
+          {on && (
+            <span className="absolute top-1 right-1 w-6 h-6 rounded-full bg-amber-600 text-white grid place-items-center ring-2 ring-white">
+              <Check className="w-3.5 h-3.5" />
+            </span>
+          )}
+        </span>
+        <span className="block px-1.5 py-1.5">
+          <span className="block text-[11px] font-semibold leading-tight truncate text-slate-900 dark:text-slate-100">{label}</span>
+          <span className="block text-[10px] leading-tight truncate text-slate-500 dark:text-slate-400">{sub}</span>
+        </span>
       </button>
     );
   };
@@ -95,11 +95,11 @@ export const LooksCard: React.FC<{ personaName: string; photoSrc: string | null;
       <h3 id="looks-h" className="font-display font-semibold flex items-center gap-2 text-slate-900 dark:text-slate-100">
         <Film className="w-5 h-5 text-rose-500" /> Sofey’s appearance
       </h3>
-      <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+      <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
         Choose Sofey’s animated portrait, use a still photo, or add your own photo, GIF or short video. Her available expressions react to the conversation.
       </p>
 
-      <div className="mt-3 grid grid-cols-4 gap-2">
+      <div className="mt-3 grid gap-2" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
         {tile('photo', 'Photo', 'Still portrait', photoSrc)}
         {LOOKS.map((l) => tile(l.id, l.name, l.vibe, posterUrl(l.id)))}
         {customs.map((c) => (
@@ -108,18 +108,18 @@ export const LooksCard: React.FC<{ personaName: string; photoSrc: string | null;
               type="button"
               onClick={() => choose(c.id)}
               aria-pressed={lookId === c.id}
-              className={`relative w-full text-left rounded-2xl overflow-hidden border-2 ${lookId === c.id ? 'border-transparent sofey-selected' : 'border-transparent'} bg-slate-100 dark:bg-slate-800`}
+              className={`w-full rounded-xl overflow-hidden border-2 text-left bg-slate-100 dark:bg-slate-800 ${lookId === c.id ? 'border-amber-500' : 'border-transparent'}`}
             >
-              {lookId === c.id && (
-                <span className="absolute top-1.5 right-1.5 z-10 w-6 h-6 rounded-full bg-amber-600 text-white grid place-items-center ring-2 ring-white"><Check className="w-3.5 h-3.5" /></span>
-              )}
-              <div className="aspect-[3/4] w-full">
+              <span className="relative block w-full overflow-hidden" style={{ height: 128 }}>
                 <CustomLookMedia look={c} label={c.name} className="w-full h-full" />
-              </div>
-              <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/75 to-transparent text-white">
-                <p className="text-xs font-semibold leading-tight truncate">{c.name}</p>
-                <p className="text-[10px] leading-tight opacity-85 truncate">{c.kind === 'video' ? 'Your video' : 'Your picture'}</p>
-              </div>
+                {lookId === c.id && (
+                  <span className="absolute top-1 right-1 z-10 w-6 h-6 rounded-full bg-amber-600 text-white grid place-items-center ring-2 ring-white"><Check className="w-3.5 h-3.5" /></span>
+                )}
+              </span>
+              <span className="block px-1.5 py-1.5">
+                <span className="block text-[11px] font-semibold leading-tight truncate text-slate-900 dark:text-slate-100">{c.name}</span>
+                <span className="block text-[10px] leading-tight truncate text-slate-500 dark:text-slate-400">{c.kind === 'video' ? 'Your video' : 'Your picture'}</span>
+              </span>
             </button>
             <button
               type="button"
@@ -128,7 +128,7 @@ export const LooksCard: React.FC<{ personaName: string; photoSrc: string | null;
                 void removeCustomLook(c.id);
               }}
               aria-label={`Remove ${c.name}`}
-              className="absolute top-1.5 left-1.5 w-7 h-7 rounded-full bg-black/60 text-white grid place-items-center"
+              className="absolute top-1 left-1 w-7 h-7 rounded-full bg-black/60 text-white grid place-items-center"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -138,9 +138,10 @@ export const LooksCard: React.FC<{ personaName: string; photoSrc: string | null;
           type="button"
           onClick={() => fileRef.current?.click()}
           disabled={uploading}
-          className="aspect-[3/4] rounded-2xl border-2 border-dashed border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-300 grid place-items-center text-center p-2 min-w-0"
+          className="rounded-xl border-2 border-dashed border-amber-400 dark:border-amber-700 text-amber-700 dark:text-amber-300 grid place-items-center text-center p-2 min-w-0"
+          style={{ height: 168 }}
         >
-          <span className="flex flex-col items-center gap-1 text-xs font-semibold">
+          <span className="flex flex-col items-center gap-1 text-[11px] font-semibold leading-tight">
             <Upload className="w-5 h-5" />
             {uploading ? 'Adding…' : 'Add your own'}
             <span className="font-normal text-[10px] opacity-80">MP4, GIF or JPG</span>
@@ -150,9 +151,9 @@ export const LooksCard: React.FC<{ personaName: string; photoSrc: string | null;
       </div>
       {uploadError && <p role="alert" className="mt-2 text-sm text-rose-600">{uploadError}</p>}
 
-      <label className="mt-3 flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
-        <input type="checkbox" checked={useName} onChange={(e) => setUseName(e.target.checked)} className="w-4 h-4 accent-rose-500" />
-        Also use her name when I pick a look (now: {personaName})
+      <label className="mt-3 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
+        <input type="checkbox" checked={useName} onChange={(e) => setUseName(e.target.checked)} className="w-4 h-4 mt-0.5 shrink-0 accent-amber-500" />
+        <span className="min-w-0 leading-snug">Also use her name when I pick a look (now: {personaName})</span>
       </label>
 
       {isVideoLook(lookId) && (
@@ -183,7 +184,7 @@ export const LooksCard: React.FC<{ personaName: string; photoSrc: string | null;
         </div>
       )}
 
-      <label className="mt-4 flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+      <label className="mt-4 flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
         <input
           type="checkbox"
           checked={intro}
@@ -191,9 +192,9 @@ export const LooksCard: React.FC<{ personaName: string; photoSrc: string | null;
             setIntro(e.target.checked);
             setIntroEnabled(e.target.checked);
           }}
-          className="w-4 h-4 accent-rose-500"
+          className="w-4 h-4 mt-0.5 shrink-0 accent-amber-500"
         />
-        Play the animated intro when the app opens
+        <span className="min-w-0 leading-snug">Play the animated intro when the app opens</span>
       </label>
     </section>
   );
