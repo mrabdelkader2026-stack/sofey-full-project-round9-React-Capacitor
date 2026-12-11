@@ -110,6 +110,9 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   const [audioLevels, setAudioLevels] = useState<number[]>([
     0.15, 0.2, 0.25, 0.3, 0.35, 0.3, 0.25, 0.2, 0.15,
   ]);
+  // The halo around her face follows the real voice level: his mic while he talks,
+  // her audio while she talks. It decays back to rest when nobody is speaking.
+  const [ringLevel, setRingLevel] = useState(0);
 
   // Refs for callbacks to avoid stale closures inside onaudioprocess / ws.onmessage
   const wsRef = useRef<WebSocket | null>(null);
@@ -121,6 +124,12 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   const nextStartTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const mutedRef = useRef<boolean>(false);
+  const levelRef = useRef(0);
+  const lastVoiceAtRef = useRef(0);
+  const pushVoiceLevel = useCallback((raw: number) => {
+    lastVoiceAtRef.current = Date.now();
+    levelRef.current = Math.max(levelRef.current * 0.55, Math.min(1, Math.max(0, raw)));
+  }, []);
   const transcriptRef = useRef<LiveTranscriptEntry[]>([]);
   const captionEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -232,10 +241,21 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
     setCallActions([]);
     setMuted(false);
     mutedRef.current = false;
+    levelRef.current = 0;
+    lastVoiceAtRef.current = 0;
+    setRingLevel(0);
 
     const timer = window.setInterval(() => {
       setElapsedSeconds((s) => s + 1);
     }, 1000);
+
+    // Smooth the ring: hold the level briefly, then fall away so it settles at rest.
+    const levelTicker = window.setInterval(() => {
+      if (Date.now() - lastVoiceAtRef.current > 140) levelRef.current *= 0.7;
+      if (levelRef.current < 0.01) levelRef.current = 0;
+      const next = levelRef.current;
+      setRingLevel((prev) => (Math.abs(prev - next) > 0.015 ? next : prev));
+    }, 70);
 
     const startCall = async () => {
       try {
@@ -292,17 +312,19 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
           silentGain.connect(inputCtx.destination);
 
           processor.onaudioprocess = (e) => {
-            if (mutedRef.current || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-              return;
-            }
             const channel = e.inputBuffer.getChannelData(0);
 
-            // Compute RMS for mic bars
+            // Compute RMS for the mic bars and for the halo around her face
             let sum = 0;
             for (let i = 0; i < channel.length; i += 8) {
               sum += channel[i] * channel[i];
             }
             const rms = Math.min(1, Math.sqrt(sum / (channel.length / 8)) * 5.5);
+            // Muted means he is not being heard, so the ring reads silence.
+            pushVoiceLevel(mutedRef.current ? 0 : rms);
+            if (mutedRef.current || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+              return;
+            }
             if (rms > 0.05) {
               setAudioLevels([
                 Math.max(0.15, rms * 0.5),
@@ -349,6 +371,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
               outSum += float32[i] * float32[i];
             }
             const outRms = Math.min(1, Math.sqrt(outSum / (float32.length / 16)) * 4.5);
+            pushVoiceLevel(outRms);
             setAudioLevels([
               Math.max(0.18, outRms * 0.55),
               Math.max(0.25, outRms * 0.8),
@@ -434,6 +457,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      window.clearInterval(levelTicker);
       cleanupCall();
     };
     // Intentionally initialize once when `open` flips true; voice/style switches call sendStartSession directly
@@ -455,7 +479,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   const lastUser = [...transcript].reverse().find((t) => t.role === 'user');
   const reminder = lastUser ? parseReminder(lastUser.text) : null;
   const reminderKey = lastUser && reminder ? `${lastUser.id}:${lastUser.text}` : null;
-  const level = audioLevels.length ? audioLevels.reduce((a, b) => a + b, 0) / audioLevels.length : 0.2;
+
 
   // Translate the newest line once it stops changing (online only; needs the Gemini key).
   useEffect(() => {
@@ -534,8 +558,10 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   const warm = status !== 'speaking';
   const ringA = warm ? '#ff8a7a' : '#5eead4';
   const ringB = warm ? '#ffc58a' : '#f5d77a';
-  const glow = warm ? 'rgba(255,140,110,0.22)' : 'rgba(80,220,210,0.22)';
-  const pulse = 1 + Math.min(1, level) * 0.07;
+  const glowAlpha = (0.2 + ringLevel * 0.3).toFixed(3);
+  const glow = warm ? `rgba(255,140,110,${glowAlpha})` : `rgba(80,220,210,${glowAlpha})`;
+  const pulse = 1 + ringLevel * 0.12;
+  const haloStroke = 1.4 + ringLevel * 1.8;
 
   const entryText = lastEntry?.text || '';
   const entryArabic = isArabic(entryText);
@@ -584,15 +610,19 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
         <div className="absolute inset-x-0 top-0 bottom-0 overflow-hidden" style={{ WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)' }}>
           <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-full h-full" roundedClass="rounded-none" />
         </div>
-        <svg viewBox="0 0 300 400" preserveAspectRatio="none" className="absolute left-[9%] top-[14%] w-[82%] h-[44%]" style={{ transform: `scale(${pulse})`, transition: 'transform 120ms linear' }}>
+        <svg viewBox="0 0 300 400" preserveAspectRatio="none" className="absolute left-[9%] top-[14%] w-[82%] h-[44%]" style={{ transform: `scale(${pulse})`, transition: 'transform 90ms linear' }}>
           <defs>
             <linearGradient id="haloG" x1="0" x2="1" y1="0" y2="1">
               <stop offset="0" stopColor={ringA} />
               <stop offset="1" stopColor={ringB} />
             </linearGradient>
+            <filter id="haloBlur" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="7" />
+            </filter>
           </defs>
-          <g fill="none" strokeLinecap="round" vectorEffect="non-scaling-stroke">
-            <ellipse cx="150" cy="200" rx="140" ry="190" stroke="url(#haloG)" strokeWidth="1.6" opacity="0.85" className="sofey-halo-a" vectorEffect="non-scaling-stroke" />
+          <g fill="none" strokeLinecap="round">
+            <ellipse cx="150" cy="200" rx="140" ry="190" stroke="url(#haloG)" strokeWidth={haloStroke} opacity={0.3 + ringLevel * 0.55} filter="url(#haloBlur)" />
+            <ellipse cx="150" cy="200" rx="140" ry="190" stroke="url(#haloG)" strokeWidth={1.6 + ringLevel * 1.2} opacity={0.8 + ringLevel * 0.2} className="sofey-halo-a" vectorEffect="non-scaling-stroke" />
             <ellipse cx="150" cy="200" rx="146" ry="180" stroke="url(#haloG)" strokeWidth="1.2" opacity="0.6" className="sofey-halo-b" vectorEffect="non-scaling-stroke" />
           </g>
         </svg>
