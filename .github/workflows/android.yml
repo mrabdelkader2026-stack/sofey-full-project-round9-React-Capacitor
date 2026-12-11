@@ -26,7 +26,6 @@ jobs:
       - name: Install the SDK packages Gradle needs
         run: |
           set -x
-          echo "ANDROID_HOME=$ANDROID_HOME"
           SDKM=$(command -v sdkmanager || find "$ANDROID_HOME" -name sdkmanager -type f | head -1)
           echo "sdkmanager: $SDKM"
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
@@ -51,14 +50,14 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x android/gradlew
 
-      - name: Check Gradle download hosts and point the wrapper at the mirror
+      - name: Drop the local proxy settings from gradle.properties
         run: |
           set -x
+          grep -n 'proxy' android/gradle.properties || echo "no proxy lines"
+          sed -i '/^[[:space:]]*systemProp\..*proxy/d' android/gradle.properties
+          echo "--- after ---"
+          cat android/gradle.properties
           curl -sS -o /dev/null -w 'services.gradle.org -> %{http_code}\n' --max-time 20 https://services.gradle.org/distributions/ || echo "services.gradle.org unreachable"
-          curl -sS -o /dev/null -w 'downloads.gradle.org -> %{http_code}\n' --max-time 20 https://downloads.gradle.org/distributions/gradle-8.14.3-all.zip || echo "downloads.gradle.org unreachable"
-          sed -i 's#https://services.gradle.org/distributions/#https://downloads.gradle.org/distributions/#' android/gradle/wrapper/gradle-wrapper.properties
-          cat android/gradle/wrapper/gradle-wrapper.properties
-          command -v gradle && gradle --version || echo "no preinstalled gradle"
 
       - name: Warm the Gradle wrapper (retries the distribution download)
         working-directory: android
@@ -79,8 +78,7 @@ jobs:
             sleep 20
           done
           echo "falling back to the preinstalled Gradle"
-          command -v gradle
-          gradle --version
+          command -v gradle || true
           gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload the APK
