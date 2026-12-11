@@ -118,6 +118,7 @@ import { buildChatPayload, describeChatPayload } from './lib/chatPayload';
 import { isContextSharingEnabled, recordOnlineRequest } from './lib/onlinePayload';
 import { localActivity, localActivitySupported, noModelMessage } from './lib/offlineActivity';
 import { isNetworkError, isOnline, markBackendReachable, markBackendUnreachable, onlineFeaturesAllowed, useOnline } from './lib/connectivity';
+import { AMBIENT_IDLE_MS, ambientEnabled } from './lib/ambientPref';
 import { speakOnDevice, stopDeviceSpeech } from './lib/deviceSpeech';
 import { PlaybackHold } from './lib/playbackHold';
 import { restorableCallSession } from './lib/callSession';
@@ -187,7 +188,7 @@ function nowTimeLabel(): string {
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('assistant');
   // Stage 8: ambient screensaver (full-screen avatar, clock, gestures).
-  const [ambientOpen, setAmbientOpen] = useState(true); // stage 9: app opens on the living-avatar home
+  const [ambientOpen, setAmbientOpen] = useState(() => ambientEnabled()); // stage 9: the living-avatar home, switchable in Settings
   const [dailySection, setDailySection] = useState<'tasks' | 'reminders' | 'notes' | 'fitness'>('tasks');
   const [mode, setMode] = useState<AssistantMode>(() => {
     const saved = localStorage.getItem('clara_mode_v1');
@@ -380,6 +381,32 @@ export default function App() {
   useEffect(() => {
     if (callOpen) earn('call');
   }, [callOpen, earn]);
+
+  // Ambient screen: it opens after the welcome page and when the app sits idle,
+  // unless he turned it off in Settings, a call is running, or he is chatting.
+  useEffect(() => {
+    if (!ambientEnabled()) return;
+    let timer: number | undefined;
+    const arm = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (callOpen || activeTab === 'assistant') return;
+        setAmbientOpen(true);
+      }, AMBIENT_IDLE_MS);
+    };
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
+    events.forEach((event) => window.addEventListener(event, arm, { passive: true }));
+    arm();
+    return () => {
+      if (timer) window.clearTimeout(timer);
+      events.forEach((event) => window.removeEventListener(event, arm));
+    };
+  }, [callOpen, activeTab]);
+
+  // Never leave the ambient screen on top of a call.
+  useEffect(() => {
+    if (callOpen) setAmbientOpen(false);
+  }, [callOpen]);
 
   // Count minutes spent with her today (only while the app is visible).
   useEffect(() => {
@@ -1755,7 +1782,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen max-w-[100vw] overflow-x-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pt-[env(safe-area-inset-top)] lg:pt-0">
-      <IntroSplash name={profile.name || DEFAULT_PROFILE.name} avatarSrc={avatarSrc} />
+      <IntroSplash
+        name={profile.name || DEFAULT_PROFILE.name}
+        avatarSrc={avatarSrc}
+        onDone={() => {
+          if (ambientEnabled()) setAmbientOpen(true);
+        }}
+      />
       {/* 3-Zone Top Bar */}
       <header className="hidden lg:block sticky top-0 z-30 h-13 sm:h-16 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
         <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-8">
@@ -2400,7 +2433,7 @@ export default function App() {
         onGesture={(expr) => reactFace(expr)}
         onClose={() => setAmbientOpen(false)}
         onOpenChat={() => { setAmbientOpen(false); setActiveTab('assistant'); }}
-        onOpenPersona={() => { setAmbientOpen(false); setActiveTab('persona'); }}
+        onOpenCall={() => { setAmbientOpen(false); stopSpeech(); setCallOpen(true); }}
         night={darkMode || new Date().getHours() >= 21 || new Date().getHours() < 6}
       />
 
