@@ -519,7 +519,7 @@ Capabilities & Rules:
     for (let step = 0; step < 3; step++) {
       let response;
       try {
-        response = await runChatTurn(currentContents, useSearch, 'gemini-4-hydrogen');
+        response = await runChatTurn(currentContents, useSearch, 'gemini-3.1-flash-lite');
       } catch (primaryErr) {
         const parsedPrimary = parseGeminiError(primaryErr);
         if (parsedPrimary.status === 429 && useSearch) {
@@ -529,13 +529,13 @@ Capabilities & Rules:
           } catch (noSearchErr) {
             const parsedNoSearch = parseGeminiError(noSearchErr);
             if (parsedNoSearch.status === 429) {
-              response = await runChatTurn(currentContents, false, 'gemini-3.1-flash-lite');
+              response = await runChatTurn(currentContents, false, 'gemini-4-hydrogen');
             } else {
               throw noSearchErr;
             }
           }
         } else if (parsedPrimary.status === 429) {
-          response = await runChatTurn(currentContents, false, 'gemini-3.1-flash-lite');
+          response = await runChatTurn(currentContents, false, 'gemini-4-hydrogen');
         } else {
           throw primaryErr;
         }
