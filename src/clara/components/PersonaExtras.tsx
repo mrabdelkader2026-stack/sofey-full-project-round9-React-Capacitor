@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Play, RotateCcw, Trash2, Volume2 } from 'lucide-react';
+import { Check, Play, RotateCcw, Trash2, Upload, Volume2 } from 'lucide-react';
 import type { CompanionProfile } from '../types';
 import { DEFAULT_PROFILE } from '../data/defaults';
 import { EXPRESSION_LABEL, LOOKS, getLookId, pinExpression, react, setIntroEnabled, type Expression } from '../lib/looks';
@@ -18,6 +18,7 @@ import {
   setProactiveEnabled,
   type SavedPersona,
 } from '../lib/personaExtras';
+import { CLIP_ACCEPT, customClipUrl, removeCustomClip, setCustomClip, useCustomClips } from '../lib/customClips';
 
 type Patch = (p: Partial<CompanionProfile>) => void;
 
@@ -223,8 +224,20 @@ const STATES: Array<{ key: string; label: string; expr?: Expression }> = [
   { key: 'speaking', label: 'Speaking' },
 ];
 
+const GESTURE_CLIPS: Array<{ key: string; label: string; expr: Expression }> = [
+  { key: 'wave', label: 'Wave', expr: 'happy' },
+  { key: 'think', label: 'Think', expr: 'thinking' },
+  { key: 'nod', label: 'Nod', expr: 'calm' },
+  { key: 'smile', label: 'Smile', expr: 'joyful' },
+];
+
 export const MoodPackCard: React.FC = () => {
   useTick([CLIPS_EVENT]);
+  const clipsVersion = useCustomClips();
+  const [clipBump, setClipBump] = React.useState(0);
+  const bump = () => setClipBump((n) => n + 1);
+  void clipsVersion;
+  void clipBump;
   const look = LOOKS.find((l) => l.id === getLookId()) || LOOKS[0];
   if (!look) return null;
   const ov = loadClipOverrides();
@@ -282,7 +295,44 @@ export const MoodPackCard: React.FC = () => {
         >
           <RotateCcw className="w-3.5 h-3.5" /> Reset
         </button>
-        <span>Using your own clip per mood <SoonBadge /></span>
+      </div>
+      <div className="mt-3 space-y-2">
+        <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">Your own clips from this phone</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          MP4 or WebM, kept on the phone only. A clip you add here plays for that expression everywhere, including the Wave / Think / Nod / Smile buttons on the home screen.
+        </p>
+        {GESTURE_CLIPS.map(({ key, label, expr }) => (
+          <div key={key} className="flex items-center gap-2 min-h-[44px]">
+            <span className="w-24 shrink-0 text-sm font-medium text-slate-700 dark:text-slate-200">{label}</span>
+            <span className="flex-1 min-w-0 text-xs text-slate-500 dark:text-slate-400 truncate">
+              {customClipUrl(`expression:${expr}`) ? 'Your clip is set' : 'Bundled clip'}
+            </span>
+            <label className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1.5 text-xs cursor-pointer">
+              <Upload className="w-3.5 h-3.5" /> Choose
+              <input
+                type="file"
+                accept={CLIP_ACCEPT}
+                className="hidden"
+                onChange={(ev) => {
+                  const file = ev.target.files?.[0];
+                  ev.target.value = '';
+                  if (!file) return;
+                  void setCustomClip(`expression:${expr}`, file)
+                    .then(() => bump())
+                    .catch((err) => alert((err as Error).message));
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => void removeCustomClip(`expression:${expr}`).then(() => bump())}
+              aria-label={`Clear ${label} clip`}
+              className="min-h-[40px] w-9 rounded-xl border border-slate-300 dark:border-slate-700 grid place-items-center"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ))}
       </div>
     </section>
   );
