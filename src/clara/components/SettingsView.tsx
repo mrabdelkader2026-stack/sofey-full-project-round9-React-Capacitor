@@ -10,6 +10,7 @@ import { AUTONOMY_MODES, SKILL_CATALOG, SKILLS_EVENT, loadEnabledSkills } from '
 import type { EngineRouting } from '../lib/engineRouting';
 import { ROUTING_HELP } from '../lib/engineRouting';
 import { cpuThreadsPref, setCpuThreadsPref } from '../lib/cpuThreads';
+import { ambientEnabled, setAmbientEnabled } from '../lib/ambientPref';
 
 interface SettingsViewProps {
   engineLabel: string;
@@ -66,6 +67,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [enabled, setEnabled] = useState(loadEnabledSkills);
   const [threads, setThreads] = useState(cpuThreadsPref());
+  const [ambient, setAmbient] = useState(() => ambientEnabled());
   useEffect(() => {
     const h = () => setEnabled(loadEnabledSkills());
     window.addEventListener(SKILLS_EVENT, h);
@@ -292,6 +294,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {[2, 3, 4, 5, 6, 8].map((n) => (<option key={n} value={n}>{n}</option>))}
           </select>
         </div>
+      </section>
+      <section aria-label="Ambient screen" className={section}>
+        <label className="flex items-center justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block text-sm font-semibold">Show the full-screen screen saver</span>
+            <span className="block text-xs text-slate-500 dark:text-slate-400">
+              Her living-avatar screen after the welcome page and when the app sits idle. Never over a chat or a call.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={ambient}
+            onChange={(e) => {
+              setAmbient(e.target.checked);
+              setAmbientEnabled(e.target.checked);
+            }}
+            aria-label="Show the full-screen screen saver"
+            className={toggle}
+          />
+        </label>
       </section>
       <button type="button" className={row} onClick={() => onNavigate('companion')}>
         <span className={icon}><Sliders className="w-5 h-5" /></span>
