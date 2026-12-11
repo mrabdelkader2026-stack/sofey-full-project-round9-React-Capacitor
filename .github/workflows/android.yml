@@ -13,7 +13,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -23,17 +23,17 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Set up the Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install the SDK packages Gradle needs
         run: |
           set -x
-          sdkmanager --version
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" \
-            || sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          sdkmanager --list_installed
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/cmdline-tools" || true
+          SDKM=$(command -v sdkmanager || find "$ANDROID_HOME" -name sdkmanager -type f | head -1)
+          echo "sdkmanager: $SDKM"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" \
+            || "$SDKM" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKM" --list_installed
 
       - name: Install dependencies
         run: npm ci
