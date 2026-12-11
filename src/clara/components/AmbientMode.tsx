@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Hand, Lightbulb, MessageSquare, Moon, Smile, Sun, ThumbsUp, User, X } from 'lucide-react';
+import { Hand, Lightbulb, MessageSquare, Moon, Phone, Smile, Sun, ThumbsUp, User, X } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
-import type { Expression } from '../lib/looks';
+import { clipUrl, useLookId, type Expression } from '../lib/looks';
 
 interface AmbientModeProps {
   open: boolean;
@@ -10,6 +10,8 @@ interface AmbientModeProps {
   /** Next open reminder/task line, e.g. "10:00 · Team Sync". */
   nextUp: string | null;
   onGesture: (expr: Expression) => void;
+  /** Opens the call screen from the home row. */
+  onOpenCall?: () => void;
   onClose: () => void;
   onOpenChat?: () => void;
   onOpenPersona?: () => void;
@@ -17,11 +19,11 @@ interface AmbientModeProps {
   night?: boolean;
 }
 
-const GESTURES: Array<{ key: string; label: string; expr: Expression; Icon: React.ElementType }> = [
-  { key: 'wave', label: 'Wave', expr: 'happy', Icon: Hand },
-  { key: 'think', label: 'Think', expr: 'thinking', Icon: Lightbulb },
-  { key: 'nod', label: 'Nod', expr: 'calm', Icon: ThumbsUp },
-  { key: 'smile', label: 'Smile', expr: 'joyful', Icon: Smile },
+const GESTURES: Array<{ key: string; label: string; expr: Expression; line: string; Icon: React.ElementType }> = [
+  { key: 'wave', label: 'Wave', expr: 'happy', line: 'She waves back at you.', Icon: Hand },
+  { key: 'think', label: 'Think', expr: 'thinking', line: 'She thinks it over, eyes drifting up.', Icon: Lightbulb },
+  { key: 'nod', label: 'Nod', expr: 'calm', line: 'She nods, calm and sure.', Icon: ThumbsUp },
+  { key: 'smile', label: 'Smile', expr: 'joyful', line: 'She breaks into a real smile.', Icon: Smile },
 ];
 
 /**
@@ -37,10 +39,21 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
   onGesture,
   onClose,
   onOpenChat,
-  onOpenPersona,
+  onOpenCall,
   night = false,
 }) => {
   const [now, setNow] = useState(() => new Date());
+  const [gestureNote, setGestureNote] = useState<string | null>(null);
+  const [playing, setPlaying] = useState<{ src: string; label: string } | null>(null);
+  const lookId = useLookId();
+
+  const runGesture = (expr: Expression, line: string) => {
+    onGesture(expr);
+    setGestureNote(line);
+    // Play her clip for that gesture full-screen, then fade back to the room.
+    setPlaying({ src: clipUrl(lookId, expr), label: line });
+    window.setTimeout(() => setGestureNote((current) => (current === line ? null : current)), 2800);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -53,6 +66,27 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
   const time = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const date = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
   const moodLabel = night ? 'Night Calm' : 'Day';
+
+  if (playing) {
+    return (
+      <div className="fixed inset-0 z-[85] bg-black" role="dialog" aria-label={`${personaName} ${playing.label}`} onClick={() => setPlaying(null)}>
+        <video
+          key={playing.src}
+          src={playing.src}
+          autoPlay
+          playsInline
+          muted
+          className="absolute inset-0 w-full h-full object-cover"
+          onEnded={() => setPlaying(null)}
+          onError={() => setPlaying(null)}
+        />
+        <div className="absolute inset-x-0 bottom-0 p-6 pb-14 bg-gradient-to-t from-black/80 to-transparent">
+          <p className="text-center text-sm text-white/90">{playing.label}</p>
+          <p className="mt-1 text-center text-xs text-white/50">Tap anywhere to go back</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -107,12 +141,17 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
         <span className="mt-2 px-3 py-1 rounded-full border border-amber-400/70 bg-amber-400/10 text-xs text-amber-500">
           {night ? 'Night Calm · soft glow active' : 'Day mode · light theme'}
         </span>
+        {gestureNote && (
+          <p role="status" className={`mt-3 text-sm ${night ? 'text-[#e6d3b8]' : 'text-[#6b4a2a]'}`}>
+            {gestureNote}
+          </p>
+        )}
         <div className="mt-5 flex items-center gap-2 overflow-x-auto max-w-full">
-          {GESTURES.map(({ key, label, expr, Icon }) => (
+          {GESTURES.map(({ key, label, expr, line, Icon }) => (
             <button
               key={key}
               type="button"
-              onClick={() => onGesture(expr)}
+              onClick={() => runGesture(expr, line)}
               className={`min-h-[44px] px-3.5 rounded-full border inline-flex items-center gap-1.5 text-xs font-medium transition-colors shrink-0 ${night ? 'bg-white/5 border-[#6b4a2a] hover:bg-white/10' : 'bg-white/60 border-[#e0bd8f] hover:bg-white'}`}
             >
               <Icon className="w-4 h-4 text-amber-500" />
@@ -123,32 +162,23 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
       </div>
 
       <div className="relative w-full flex flex-col items-center gap-2" onClick={(e) => e.stopPropagation()}>
-        <div className="w-full max-w-xs flex items-center justify-between">
+        <div className="w-full max-w-xs flex items-center justify-between gap-6">
           <button
             type="button"
-            onClick={onOpenChat || onClose}
-            aria-label="Open chat"
-            className="min-h-[48px] min-w-[60px] flex flex-col items-center justify-center text-[11px] opacity-80"
+            onClick={() => (onOpenCall ? onOpenCall() : onClose())}
+            aria-label={`Call ${personaName}`}
+            className="min-h-[52px] min-w-[64px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium opacity-90"
           >
-            <MessageSquare className="w-5 h-5" />
-            Chat
+            <Phone className="w-5 h-5" />
+            Call
           </button>
           <button
             type="button"
             onClick={onOpenChat || onClose}
-            aria-label={`Open chat with ${personaName}`}
-            className="w-16 h-16 rounded-full bg-gradient-to-br from-amber-300 to-amber-500 grid place-items-center shadow-lg shadow-amber-500/40"
+            aria-label={`Chat with ${personaName}`}
+            className="w-20 h-20 rounded-full bg-gradient-to-br from-amber-300 to-amber-500 grid place-items-center shadow-lg shadow-amber-500/40"
           >
-            <MessageSquare className="w-7 h-7 text-[#3a2108]" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenPersona || onClose}
-            aria-label="Open Persona"
-            className="min-h-[48px] min-w-[60px] flex flex-col items-center justify-center text-[11px] opacity-80"
-          >
-            <User className="w-5 h-5" />
-            Persona
+            <MessageSquare className="w-8 h-8 text-[#3a2108]" />
           </button>
         </div>
         <p className="text-xs opacity-60">Tap to chat with {personaName}</p>
