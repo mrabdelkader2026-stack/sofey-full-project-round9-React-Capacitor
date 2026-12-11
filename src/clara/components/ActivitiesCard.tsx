@@ -127,11 +127,11 @@ export const ActivitiesCard: React.FC<Props> = ({ online, requestActivity, onSpe
   return (
     <section className={card} aria-labelledby="act-h">
       <h3 id="act-h" className="font-display font-semibold flex items-center gap-2 mb-3">
-        <Gamepad2 className="w-5 h-5 text-violet-500" /> Things to do together
+        <Gamepad2 className="w-5 h-5 text-amber-700" /> Things to do together
       </h3>
       <div className="flex flex-wrap gap-2 pb-1" role="tablist">
         {TABS.map(({ id, label, Icon }) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`shrink-0 min-h-[36px] px-3 rounded-full text-xs border inline-flex items-center gap-1.5 ${tab === id ? 'bg-violet-500 border-violet-500 text-white' : 'border-slate-200 dark:border-slate-700'}`}>
+          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`shrink-0 min-h-[36px] px-3 rounded-full text-xs border inline-flex items-center gap-1.5 ${tab === id ? 'bg-amber-500 border-violet-500 text-white' : 'border-slate-200 dark:border-slate-700'}`}>
             <Icon className="w-3.5 h-3.5" /> {label}
           </button>
         ))}
@@ -156,7 +156,7 @@ export const ActivitiesCard: React.FC<Props> = ({ online, requestActivity, onSpe
             ) : (
               <p className="text-sm text-slate-500">Quick-fire questions. She cheers when you're right and teases when you're not.</p>
             )}
-            <button type="button" onClick={nextTrivia} disabled={tLoading} className={`${btn} mt-3 bg-violet-500 text-white`}>
+            <button type="button" onClick={nextTrivia} disabled={tLoading} className={`${btn} mt-3 bg-amber-500 text-white`}>
               {q ? 'Next question' : 'Start trivia'}
             </button>
           </div>
@@ -169,7 +169,7 @@ export const ActivitiesCard: React.FC<Props> = ({ online, requestActivity, onSpe
                 <p className="font-mono text-2xl tracking-[0.3em] uppercase">{mixed}</p>
                 <div className="flex gap-2 mt-3">
                   <input value={guess} onChange={(e) => setGuess(e.target.value)} placeholder="Your guess" aria-label="Your guess" className={`${input} flex-1 min-w-0`} />
-                  <button type="submit" className={`${btn} bg-violet-500 text-white`}>Check</button>
+                  <button type="submit" className={`${btn} bg-amber-500 text-white`}>Check</button>
                 </div>
                 {sMsg && <p className="text-sm mt-2">{sMsg}</p>}
               </form>
@@ -184,7 +184,7 @@ export const ActivitiesCard: React.FC<Props> = ({ online, requestActivity, onSpe
           <div>
             <p className="text-sm text-slate-500">She thinks of something; you have 20 yes-or-no questions to guess it. Or flip it and she guesses yours.</p>
             <div className="flex flex-wrap gap-2 mt-3">
-              <button type="button" onClick={() => onChatActivity('twenty', "Let's play 20 questions. You think of something and I'll guess.")} className={`${btn} bg-violet-500 text-white`}>She thinks, I guess</button>
+              <button type="button" onClick={() => onChatActivity('twenty', "Let's play 20 questions. You think of something and I'll guess.")} className={`${btn} bg-amber-500 text-white`}>She thinks, I guess</button>
               <button type="button" onClick={() => onChatActivity('twenty', "Let's play 20 questions. I'm thinking of something, you guess.")} className={`${btn} border border-slate-200 dark:border-slate-700`}>I think, she guesses</button>
             </div>
           </div>
@@ -195,7 +195,7 @@ export const ActivitiesCard: React.FC<Props> = ({ online, requestActivity, onSpe
             <p className="text-sm text-slate-500">Tell her what you want to make or what's in the fridge. She'll walk you through it one step at a time and wait for you.</p>
             <div className="flex gap-2 mt-3">
               <input value={dish} onChange={(e) => setDish(e.target.value)} placeholder="e.g. shakshuka, or eggs + spinach + feta" aria-label="Dish or ingredients" className={`${input} flex-1 min-w-0`} />
-              <button type="button" onClick={() => onChatActivity('cook', `Let's cook together: ${dish || 'something easy and delicious with what I have'}. One step at a time please.`)} className={`${btn} bg-violet-500 text-white`}>Start</button>
+              <button type="button" onClick={() => onChatActivity('cook', `Let's cook together: ${dish || 'something easy and delicious with what I have'}. One step at a time please.`)} className={`${btn} bg-amber-500 text-white`}>Start</button>
             </div>
           </div>
         )}
@@ -204,7 +204,7 @@ export const ActivitiesCard: React.FC<Props> = ({ online, requestActivity, onSpe
           <div>
             <div className="flex flex-wrap gap-2">
               {Object.entries(WORKOUTS).map(([id, w]) => (
-                <button key={id} type="button" onClick={() => step < 0 && setPlan(id as keyof typeof WORKOUTS)} className={`min-h-[34px] px-3 rounded-full text-xs border ${plan === id ? 'bg-violet-500 border-violet-500 text-white' : 'border-slate-200 dark:border-slate-700'}`}>
+                <button key={id} type="button" onClick={() => step < 0 && setPlan(id as keyof typeof WORKOUTS)} className={`min-h-[34px] px-3 rounded-full text-xs border ${plan === id ? 'bg-amber-500 border-violet-500 text-white' : 'border-slate-200 dark:border-slate-700'}`}>
                   {w.label}
                 </button>
               ))}
@@ -227,7 +227,7 @@ export const ActivitiesCard: React.FC<Props> = ({ online, requestActivity, onSpe
             ) : (
               <>
                 <p className="text-sm text-slate-500 mt-3">She counts you through every move out loud. Works offline.</p>
-                <button type="button" onClick={startWorkout} className={`${btn} mt-3 bg-violet-500 text-white`}>Start {WORKOUTS[plan].label}</button>
+                <button type="button" onClick={startWorkout} className={`${btn} mt-3 bg-amber-500 text-white`}>Start {WORKOUTS[plan].label}</button>
               </>
             )}
           </div>
@@ -240,7 +240,7 @@ export const ActivitiesCard: React.FC<Props> = ({ online, requestActivity, onSpe
               <select value={lang} onChange={(e) => setLang(e.target.value)} aria-label="Language" className={`${input} flex-1 min-w-0`}>
                 {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
               </select>
-              <button type="button" onClick={() => onChatActivity('language', `Let's practise ${lang}. I'm a beginner. Start a simple conversation and correct me gently.`)} className={`${btn} bg-violet-500 text-white`}>Practise</button>
+              <button type="button" onClick={() => onChatActivity('language', `Let's practise ${lang}. I'm a beginner. Start a simple conversation and correct me gently.`)} className={`${btn} bg-amber-500 text-white`}>Practise</button>
             </div>
           </div>
         )}
@@ -250,10 +250,10 @@ export const ActivitiesCard: React.FC<Props> = ({ online, requestActivity, onSpe
             <p className="text-sm text-slate-500">Pick a vibe and she'll build a playlist with you, share why she loves each song, and talk about it while you listen.</p>
             <div className="flex flex-wrap gap-2 mt-3">
               {['chill', 'romantic', 'focus', 'workout', 'throwback', 'rainy day'].map((v) => (
-                <button key={v} type="button" onClick={() => setVibe(v)} className={`min-h-[34px] px-3 rounded-full text-xs border capitalize ${vibe === v ? 'bg-violet-500 border-violet-500 text-white' : 'border-slate-200 dark:border-slate-700'}`}>{v}</button>
+                <button key={v} type="button" onClick={() => setVibe(v)} className={`min-h-[34px] px-3 rounded-full text-xs border capitalize ${vibe === v ? 'bg-amber-500 border-violet-500 text-white' : 'border-slate-200 dark:border-slate-700'}`}>{v}</button>
               ))}
             </div>
-            <button type="button" onClick={() => onChatActivity('music', `Let's listen to music together. Make me a ${vibe} playlist and tell me why you picked each song.`)} className={`${btn} mt-3 bg-violet-500 text-white`}>Listen together</button>
+            <button type="button" onClick={() => onChatActivity('music', `Let's listen to music together. Make me a ${vibe} playlist and tell me why you picked each song.`)} className={`${btn} mt-3 bg-amber-500 text-white`}>Listen together</button>
           </div>
         )}
       </div>
