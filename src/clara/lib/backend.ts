@@ -1,7 +1,7 @@
 // @ts-nocheck -- ported verbatim from the original Clara app
 import { Capacitor } from '@capacitor/core';
 import { getIdToken } from './cloudAuth';
-import { hasGeminiKey } from './geminiKey';
+import { hasOnlineKey } from './aiProvider';
 import { directFetch, LocalLiveSocket } from './directApi';
 
 /** Resolve cloud API and WebSocket endpoints for web and Capacitor builds. */
@@ -18,7 +18,7 @@ export function hasServer(): boolean {
  * itself. It is used whenever there is no real server address in the build.
  */
 export function isDirectMode(): boolean {
-  return hasGeminiKey() && !(configuredBase && hasServer());
+  return hasOnlineKey() && !(configuredBase && hasServer());
 }
 
 /** True when online AI is available: either a Clara server or the user's own key. */
