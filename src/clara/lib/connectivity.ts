@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { authFetch, hasBackend } from './backend';
 import { isOnlineFallbackEnabled } from './onlineBudget';
 import { loadEngineRouting } from './engineRouting';
+import { hasOnlineKey } from './aiProvider';
 
 // In the phone app without a server address, start in offline mode straight away.
 let backendReachable = hasBackend();
@@ -13,9 +14,29 @@ function notify() {
   listeners.forEach((fn) => fn(online));
 }
 
-/** True when the device has a network and the Clara backend answered recently. */
+/** True when the phone itself reports a network. Says nothing about keys. */
+export function hasInternet(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
+/**
+ * True when online AI can actually answer right now: the phone has a network and
+ * either the Clara backend answered or the user saved a provider key (direct mode).
+ * A missing key is NOT "offline": that was the bug that showed "you are offline"
+ * on a phone with working internet.
+ */
 export function isOnline(): boolean {
-  return (typeof navigator === 'undefined' || navigator.onLine) && backendReachable;
+  return hasInternet() && (backendReachable || hasOnlineKey());
+}
+
+/** What the status labels should say: ready, no key, no internet, or online mode off. */
+export type OnlineState = 'ready' | 'no-key' | 'no-internet' | 'off';
+
+export function getOnlineState(): OnlineState {
+  if (!onlineModeOn()) return 'off';
+  if (!hasInternet()) return 'no-internet';
+  if (backendReachable || hasOnlineKey()) return 'ready';
+  return 'no-key';
 }
 
 /** Call after a network-level failure (fetch threw) to switch to offline mode. */
@@ -78,6 +99,29 @@ function ensureProbe() {
   probeTimer = window.setInterval(() => {
     if (!backendReachable) void probe();
   }, 20_000);
+}
+
+/** React hook: re-renders when the online state changes. */
+export function useOnlineState(): OnlineState {
+  const [state, setState] = useState<OnlineState>(getOnlineState());
+  useEffect(() => {
+    const refresh = () => setState(getOnlineState());
+    ensureProbe();
+    listeners.add(refresh);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', refresh);
+      window.addEventListener('offline', refresh);
+    }
+    refresh();
+    return () => {
+      listeners.delete(refresh);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', refresh);
+        window.removeEventListener('offline', refresh);
+      }
+    };
+  }, []);
+  return state;
 }
 
 /** React hook: re-renders when connectivity changes. */
