@@ -7,7 +7,7 @@ let shownThisLaunch = false;
  * Opening screen: her launch clip (seamless back-and-forth loop, muted) with her
  * name. Stays until you tap. Falls back to a gently moving still if video fails.
  */
-export const IntroSplash: React.FC<{ name: string; avatarSrc?: string | null }> = ({ name, avatarSrc }) => {
+export const IntroSplash: React.FC<{ name: string; avatarSrc?: string | null; onDone?: () => void }> = ({ name, avatarSrc, onDone }) => {
   const [show, setShow] = useState(() => !shownThisLaunch && introEnabled());
   const [leaving, setLeaving] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
