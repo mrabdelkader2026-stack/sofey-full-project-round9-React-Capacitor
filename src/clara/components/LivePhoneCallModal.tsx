@@ -442,8 +442,9 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
 
 
   // Dev8c call design state
-  const [capEn, setCapEn] = useState(true);
-  const [capAr, setCapAr] = useState(true);
+  // Captions: one line in the language actually spoken (like the offline call),
+  // a forced language when the user asks for one, and a master on/off.
+  const [captionMode, setCaptionMode] = useState<'auto' | 'en' | 'ar'>('auto');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [dismissedReminder, setDismissedReminder] = useState<string | null>(null);
   const [savedReminder, setSavedReminder] = useState<string | null>(null);
@@ -458,13 +459,16 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
 
   // Translate the newest line once it stops changing (online only; needs the Gemini key).
   useEffect(() => {
-    if (!open || !lastEntry || !(capEn && capAr)) return;
+    if (!open || !lastEntry || !showCaptions || captionMode === 'auto') return;
     const id = lastEntry.id;
     const text = lastEntry.text;
+    // Nothing to translate when the line is already in the language he asked for.
+    if (captionMode === 'en' && !isArabic(text)) return;
+    if (captionMode === 'ar' && isArabic(text)) return;
     if (translatingRef.current[id] === text) return;
     const handle = window.setTimeout(async () => {
       translatingRef.current[id] = text;
-      const toLang = isArabic(text) ? 'English' : 'Egyptian Arabic (colloquial, natural, written in Arabic script)';
+      const toLang = captionMode === 'en' ? 'English' : 'Egyptian Arabic (colloquial, natural, written in Arabic script)';
       try {
         const ai = await directAi();
         const res = await ai.models.generateContent({
@@ -478,7 +482,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
       }
     }, 1400);
     return () => window.clearTimeout(handle);
-  }, [open, lastEntry?.id, lastEntry?.text, capEn, capAr]);
+  }, [open, lastEntry?.id, lastEntry?.text, captionMode, showCaptions]);
 
 
   if (!open) return null;
@@ -537,12 +541,14 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   const entryArabic = isArabic(entryText);
   const tr = lastEntry ? translations[lastEntry.id] : undefined;
   const trText = tr && tr.src === entryText ? tr.text : '';
-  const enLine = entryArabic ? trText : entryText;
-  const arLine = entryArabic ? entryText : trText;
-  const both = capEn && capAr;
-  const showEn = capEn && !!enLine;
-  const showAr = capAr && !!arLine;
-  const pending = both && !!entryText && !trText;
+  // Auto keeps whatever was spoken, mixed included; EN/AR force one language.
+  const captionLine = captionMode === 'auto' ? entryText : trText || entryText;
+  const captionIsArabic = captionMode === 'auto' ? entryArabic : captionMode === 'ar';
+  const pending =
+    !!entryText &&
+    captionMode !== 'auto' &&
+    !trText &&
+    (captionMode === 'en' ? entryArabic : !entryArabic);
 
   const reminderLabel = (() => {
     if (!reminder) return '';
@@ -622,7 +628,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
         {errorMsg && (
           <div className="rounded-2xl bg-rose-950/80 border border-rose-800 px-3.5 py-2.5 text-xs text-rose-200 text-center">{errorMsg}</div>
         )}
-        {(capEn || capAr) && (
+        {showCaptions && (
           <div className="rounded-[24px] bg-white/10 border border-white/10 backdrop-blur-md px-4 py-3">
             <div
               className="overflow-hidden space-y-1.5"
@@ -635,11 +641,14 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
                   {lastEntry && (
                     <p className="text-[10px] uppercase tracking-wide text-slate-400">{lastEntry.role === 'user' ? 'You' : profile.name}</p>
                   )}
-                  {showEn && <p className="text-[15px] leading-snug text-white" dir="ltr">{enLine}</p>}
-                  {showEn && showAr && <div className="h-px bg-white/15" />}
-                  {showAr && <p className="text-[15px] leading-snug text-amber-100/90 text-right" dir="rtl" lang="ar">{arLine}</p>}
+                  <p
+                    dir="auto"
+                    lang={captionIsArabic ? 'ar' : undefined}
+                    className={`text-[15px] leading-snug ${captionIsArabic ? 'text-amber-100/90 text-right' : 'text-white'}`}
+                  >
+                    {captionLine}
+                  </p>
                   {pending && <p className="text-[10px] text-slate-500">Translating…</p>}
-                  {!showEn && !showAr && !pending && <p className="text-[15px] leading-snug text-white">{entryText}</p>}
                 </>
               )}
             </div>
@@ -670,9 +679,28 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
       {/* Bottom dock */}
       <div className="absolute inset-x-0 bottom-0 z-10 px-3 pb-[max(14px,env(safe-area-inset-bottom))]">
         <div className="mx-auto max-w-md flex items-center justify-between gap-1.5 rounded-full bg-white/10 border border-white/10 backdrop-blur-md px-3 py-2.5">
-          <div className="flex rounded-full bg-black/30 p-0.5 text-[11px] font-semibold" role="group" aria-label="Caption languages">
-            <button type="button" aria-pressed={capEn} onClick={() => (capAr || !capEn) && setCapEn((v) => !v)} className={`px-2.5 py-1.5 rounded-full ${capEn ? 'bg-white/20 text-white' : 'text-slate-400'}`}>EN</button>
-            <button type="button" aria-pressed={capAr} onClick={() => (capEn || !capAr) && setCapAr((v) => !v)} className={`px-2.5 py-1.5 rounded-full ${capAr ? 'bg-white/20 text-white' : 'text-slate-400'}`}>AR</button>
+          <div className="flex items-center rounded-full bg-black/30 p-0.5 text-[11px] font-semibold" role="group" aria-label="Captions">
+            <button
+              type="button"
+              aria-pressed={showCaptions}
+              onClick={() => setShowCaptions((v) => !v)}
+              aria-label={showCaptions ? 'Hide captions' : 'Show captions'}
+              className={`px-2.5 py-1.5 rounded-full ${showCaptions ? 'bg-white/20 text-white' : 'text-slate-400'}`}
+            >
+              CC
+            </button>
+            {showCaptions &&
+              (['auto', 'en', 'ar'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={captionMode === m}
+                  onClick={() => setCaptionMode(m)}
+                  className={`px-2 py-1.5 rounded-full ${captionMode === m ? 'bg-white/20 text-white' : 'text-slate-400'}`}
+                >
+                  {m === 'auto' ? 'Auto' : m.toUpperCase()}
+                </button>
+              ))}
           </div>
           <button type="button" onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={muted} className={`${dockBtn} ${muted ? '!bg-amber-500 !text-slate-950' : ''}`}>
             {muted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
