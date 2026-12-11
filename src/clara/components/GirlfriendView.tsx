@@ -17,7 +17,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { authFetch } from '../lib/backend';
-import { isNetworkError, markBackendUnreachable } from '../lib/connectivity';
+import { isNetworkError, markBackendUnreachable, useOnlineState } from '../lib/connectivity';
 import { ConversationMemory } from '../lib/memory';
 import { offlineJoke, offlineSweet } from '../lib/offlineCompanion';
 import { MemoryCard } from './MemoryCard';
@@ -191,6 +191,7 @@ export const GirlfriendView: React.FC<GirlfriendViewProps> = ({
   slotAfterVoice,
   slotBottom,
 }) => {
+  const onlineState = useOnlineState();
   const herMood = herMoodToday();
   const speaking = !!playingId;
   const active = mode === 'girlfriend';
@@ -339,12 +340,20 @@ export const GirlfriendView: React.FC<GirlfriendViewProps> = ({
                 {active ? 'Girlfriend mode on' : 'Girlfriend mode off'}
                 <span
                   className={`normal-case tracking-normal font-medium px-2 py-0.5 rounded-full text-[11px] ${
-                    online
+                    onlineState === 'ready'
                       ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                      : onlineState === 'no-internet'
+                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
                   }`}
                 >
-                  {online ? 'Online' : 'On this phone'}
+                  {onlineState === 'ready'
+                    ? 'Online'
+                    : onlineState === 'no-internet'
+                      ? 'No internet'
+                      : onlineState === 'no-key'
+                        ? 'Add a key'
+                        : 'On this phone'}
                 </span>
               </p>
               <h2 className="font-display text-xl font-bold leading-tight">
