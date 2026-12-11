@@ -826,11 +826,11 @@ export const GirlfriendView: React.FC<GirlfriendViewProps> = ({
     return (
       <div className="max-w-2xl mx-auto space-y-6 min-w-0">
         {b_error}
-        {b_nudges}
         {b_herday}
         {b_audio}
         {b_bedtime}
         {b_activities}
+        {b_nudges}
         {b_reminders}
       </div>
     );
