@@ -497,7 +497,8 @@ export const AudiobookPlayer: React.FC<AudiobookPlayerProps> = ({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search 70,000+ free classics (title or author)"
+              placeholder="Search free classics"
+              dir="auto"
               className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
             />
           </label>
