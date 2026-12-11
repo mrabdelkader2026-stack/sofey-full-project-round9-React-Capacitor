@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useOnlineState } from '../lib/connectivity';
 import { CheckCircle2, Cpu, Download, Loader2, Trash2, X } from 'lucide-react';
 import {
   assessImportedModel,
@@ -67,6 +68,7 @@ export const EngineSheet: React.FC<EngineSheetProps> = ({
   onRoutingChange,
   onClose,
 }) => {
+  const onlineState = useOnlineState();
   const [have, setHave] = useState<string[]>([]);
   const [imported, setImported] = useState<any[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -188,9 +190,13 @@ export const EngineSheet: React.FC<EngineSheetProps> = ({
           ))}
         </div>
         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{ROUTING_HELP[routing]}</p>
-        {routing === 'online' && !online && (
+        {routing === 'online' && onlineState !== 'ready' && (
           <p className="mt-2 text-xs text-amber-700 dark:text-amber-300" role="status">
-            You are offline right now - the online engine answers again once you reconnect.
+            {onlineState === 'no-key'
+              ? 'Online mode needs a key: add a Google Gemini or Groq key in Settings, then the online engine answers.'
+              : onlineState === 'no-internet'
+                ? 'Your phone has no internet right now - the online engine answers again once you reconnect.'
+                : 'Online mode is off. Turn it on to use the online engine.'}
           </p>
         )}
         {routing === 'on-device' && (
