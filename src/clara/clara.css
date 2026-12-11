@@ -359,3 +359,10 @@ input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border-radius
 .sofey-btn-secondary { background: transparent; border: 2px solid #B25A1A; color: #B25A1A; }
 .dark .sofey-btn-secondary { border-color: #E2923E; color: #F0B070; }
 html:not(.dark) .bg-amber-500, html:not(.dark) .bg-amber-600 { border-radius: 14px; }
+
+/* RTL/Arabic build: every text block decides its own direction from its first
+   strong character, so English labels keep their trailing punctuation on the
+   correct side and Arabic labels read right-to-left inside the mirrored shell. */
+html[dir="rtl"] :is(p, span, label, button, li, h1, h2, h3, h4, td, th, div) {
+  unicode-bidi: plaintext;
+}
