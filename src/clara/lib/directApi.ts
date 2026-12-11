@@ -6,21 +6,33 @@
  */
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { GoogleGenAI } from '@google/genai';
-import { getGeminiKey } from './geminiKey';
+import { getActiveOnlineKey, getOnlineProvider, otherProviderKey } from './aiProvider';
+import { makeGroqClient } from './groqClient';
 import type { TextFetcher } from './booksCore';
 
 type Core = typeof import('./claraCore');
 let corePromise: Promise<Core> | null = null;
 const core = () => (corePromise ??= import('./claraCore'));
 
-let cached: { key: string; ai: GoogleGenAI } | null = null;
+let cached: { key: string; provider: string; ai: any } | null = null;
 
-export async function directAi(): Promise<GoogleGenAI> {
-  const key = getGeminiKey();
-  if (cached?.key === key) return cached.ai;
+/**
+ * The online client for the provider the user picked: Google's Gemini client,
+ * or the Groq adapter that speaks the same generateContent() shape.
+ */
+async function clientFor(provider: string, key: string): Promise<any> {
+  if (provider === 'groq') return makeGroqClient(key);
   const { makeAIClient } = await core();
-  cached = { key, ai: makeAIClient(key) };
-  return cached.ai;
+  return makeAIClient(key);
+}
+
+export async function directAi(): Promise<any> {
+  const provider = getOnlineProvider();
+  const key = getActiveOnlineKey();
+  if (cached?.key === key && cached.provider === provider) return cached.ai;
+  const ai = await clientFor(provider, key);
+  cached = { key, provider, ai };
+  return ai;
 }
 
 function json(status: number, body: unknown): Response {
@@ -98,13 +110,27 @@ export async function directFetch(path: string, init: RequestInit = {}): Promise
   const handler = handlers[route];
   if (!handler || method !== 'POST') return json(404, { error: 'Not found.' });
 
-  let ai: GoogleGenAI;
+  let ai: any;
   try {
     ai = await directAi();
   } catch (err) {
     return json(401, { error: (err as Error).message, code: 401 });
   }
-  const out = await handler(ai, body);
+  let out = await handler(ai, body);
+
+  // Provider failover: a rate limit or an outage on the chosen provider should not
+  // end the conversation when the other provider has a key too.
+  if (out.status === 429 || out.status >= 500) {
+    const fallback = otherProviderKey();
+    if (fallback) {
+      try {
+        const second = await handler(await clientFor(fallback.provider, fallback.key), body);
+        if (second.status !== 429 && second.status < 500) out = second;
+      } catch {
+        /* keep the first answer */
+      }
+    }
+  }
   const msg = String((out.body as { error?: string } | null)?.error || '');
   // The handlers turn every error into JSON; a lost connection should switch the app to offline mode instead.
   if (out.status >= 500 && NETWORK_RE.test(msg)) throw new TypeError(`Network request failed: ${msg}`);
