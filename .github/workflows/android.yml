@@ -51,16 +51,24 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x android/gradlew
 
+      - name: Check Gradle download hosts and point the wrapper at the mirror
+        run: |
+          set -x
+          curl -sS -o /dev/null -w 'services.gradle.org -> %{http_code}\n' --max-time 20 https://services.gradle.org/distributions/ || echo "services.gradle.org unreachable"
+          curl -sS -o /dev/null -w 'downloads.gradle.org -> %{http_code}\n' --max-time 20 https://downloads.gradle.org/distributions/gradle-8.14.3-all.zip || echo "downloads.gradle.org unreachable"
+          sed -i 's#https://services.gradle.org/distributions/#https://downloads.gradle.org/distributions/#' android/gradle/wrapper/gradle-wrapper.properties
+          cat android/gradle/wrapper/gradle-wrapper.properties
+          command -v gradle && gradle --version || echo "no preinstalled gradle"
+
       - name: Warm the Gradle wrapper (retries the distribution download)
         working-directory: android
         run: |
-          for i in 1 2 3 4 5; do
+          for i in 1 2 3; do
             if ./gradlew --version; then echo "wrapper ready"; exit 0; fi
-            echo "gradle wrapper download attempt $i failed, retrying in 20s"
-            sleep 20
+            echo "gradle wrapper download attempt $i failed, retrying in 15s"
+            sleep 15
           done
-          echo "gradle wrapper download kept failing"
-          exit 1
+          echo "wrapper download kept failing; the build step will fall back to the preinstalled Gradle"
 
       - name: Assemble debug APK
         working-directory: android
@@ -70,7 +78,10 @@ jobs:
             echo "assembleDebug attempt $i failed, retrying in 20s"
             sleep 20
           done
-          exit 1
+          echo "falling back to the preinstalled Gradle"
+          command -v gradle
+          gradle --version
+          gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload the APK
         uses: actions/upload-artifact@v4
