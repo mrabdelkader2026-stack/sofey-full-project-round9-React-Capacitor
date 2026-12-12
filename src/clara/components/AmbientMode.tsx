@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Hand, Lightbulb, MessageSquare, Moon, Phone, Smile, Sun, ThumbsUp, User, X } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
-import { clipUrl, useLookId, type Expression } from '../lib/looks';
+import { clipUrl, posterUrl, useLookId, type Expression } from '../lib/looks';
 
 interface AmbientModeProps {
   open: boolean;
@@ -44,14 +44,17 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
 }) => {
   const [now, setNow] = useState(() => new Date());
   const [gestureNote, setGestureNote] = useState<string | null>(null);
-  const [playing, setPlaying] = useState<{ src: string; label: string } | null>(null);
+  const [playing, setPlaying] = useState<{ src: string; poster: string; label: string } | null>(null);
+  // The clip fades in over her still, so the frame never shows the browser's empty-video box.
+  const [clipReady, setClipReady] = useState(false);
   const lookId = useLookId();
 
   const runGesture = (expr: Expression, line: string) => {
     onGesture(expr);
     setGestureNote(line);
-    // Play her clip for that gesture full-screen, then fade back to the room.
-    setPlaying({ src: clipUrl(lookId, expr), label: line });
+    // Her still shows immediately; the clip fades in on top once it has a frame.
+    setClipReady(false);
+    setPlaying({ src: clipUrl(lookId, expr), poster: posterUrl(lookId), label: line });
     window.setTimeout(() => setGestureNote((current) => (current === line ? null : current)), 2800);
   };
 
@@ -70,15 +73,26 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
   if (playing) {
     return (
       <div className="fixed inset-0 z-[85] bg-black" role="dialog" aria-label={`${personaName} ${playing.label}`} onClick={() => setPlaying(null)}>
+        {/* Her still covers the whole wait: no black box, no media placeholder, no flicker. */}
+        <img src={playing.poster} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover" />
         <video
           key={playing.src}
           src={playing.src}
+          poster={playing.poster}
+          preload="auto"
           autoPlay
           playsInline
           muted
-          className="absolute inset-0 w-full h-full object-cover"
+          className="absolute inset-0 w-full h-full object-cover transition-opacity duration-200"
+          style={{ opacity: clipReady ? 1 : 0 }}
+          onLoadedData={() => setClipReady(true)}
+          onPlaying={() => setClipReady(true)}
           onEnded={() => setPlaying(null)}
-          onError={() => setPlaying(null)}
+          onError={() => {
+            // No clip for this expression yet: keep her still and the line, do not flash.
+            setClipReady(false);
+            window.setTimeout(() => setPlaying((p) => (p && p.src === playing.src ? null : p)), 1600);
+          }}
         />
         <div className="absolute inset-x-0 bottom-0 p-6 pb-14 bg-gradient-to-t from-black/80 to-transparent">
           <p className="text-center text-sm text-white/90">{playing.label}</p>
