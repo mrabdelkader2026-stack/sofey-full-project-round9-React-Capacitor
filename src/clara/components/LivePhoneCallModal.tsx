@@ -560,8 +560,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   const ringB = warm ? '#ffc58a' : '#f5d77a';
   const glowAlpha = (0.2 + ringLevel * 0.3).toFixed(3);
   const glow = warm ? `rgba(255,140,110,${glowAlpha})` : `rgba(80,220,210,${glowAlpha})`;
-  const pulse = 1 + ringLevel * 0.12;
-  const haloStroke = 1.4 + ringLevel * 1.8;
+  const pulse = 1 + ringLevel * 0.15;
 
   const entryText = lastEntry?.text || '';
   const entryArabic = isArabic(entryText);
@@ -610,30 +609,60 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
         <div className="absolute inset-x-0 top-0 bottom-0 overflow-hidden" style={{ WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)' }}>
           <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-full h-full" roundedClass="rounded-none" />
         </div>
-        <svg viewBox="0 0 300 400" preserveAspectRatio="none" className="absolute left-[9%] top-[14%] w-[82%] h-[44%]" style={{ transform: `scale(${pulse})`, transition: 'transform 90ms linear' }}>
+        <svg
+          viewBox="0 0 300 400"
+          className="absolute left-[1%] top-[4%] w-[98%] h-[62%] pointer-events-none"
+          style={{ transform: `scale(${pulse})`, transition: 'transform 90ms linear' }}
+          aria-hidden="true"
+        >
           <defs>
-            <linearGradient id="haloG" x1="0" x2="1" y1="0" y2="1">
-              <stop offset="0" stopColor={ringA} />
-              <stop offset="1" stopColor={ringB} />
+            <linearGradient id="haloRose" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#ffc4b4" stopOpacity="0.95" />
+              <stop offset="0.55" stopColor="#ff8f7a" stopOpacity="0.5" />
+              <stop offset="1" stopColor="#ff8f7a" stopOpacity="0" />
             </linearGradient>
-            <filter id="haloBlur" x="-30%" y="-30%" width="160%" height="160%">
-              <feGaussianBlur stdDeviation="7" />
+            <linearGradient id="haloMint" x1="1" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#a8f6e2" stopOpacity="0.95" />
+              <stop offset="0.55" stopColor="#6fe8c8" stopOpacity="0.45" />
+              <stop offset="1" stopColor="#6fe8c8" stopOpacity="0" />
+            </linearGradient>
+            <filter id="haloGlow" x="-40%" y="-40%" width="180%" height="180%">
+              <feGaussianBlur stdDeviation="4.5" />
             </filter>
           </defs>
           <g fill="none" strokeLinecap="round">
-            <ellipse cx="150" cy="200" rx="140" ry="190" stroke="url(#haloG)" strokeWidth={haloStroke} opacity={0.3 + ringLevel * 0.55} filter="url(#haloBlur)" />
-            <ellipse cx="150" cy="200" rx="140" ry="190" stroke="url(#haloG)" strokeWidth={1.6 + ringLevel * 1.2} opacity={0.8 + ringLevel * 0.2} className="sofey-halo-a" vectorEffect="non-scaling-stroke" />
-            <ellipse cx="150" cy="200" rx="146" ry="180" stroke="url(#haloG)" strokeWidth="1.2" opacity="0.6" className="sofey-halo-b" vectorEffect="non-scaling-stroke" />
+            {/* soft glow pass behind the fine loops */}
+            <g filter="url(#haloGlow)" opacity={0.3 + ringLevel * 0.55} strokeWidth={2.6 + ringLevel * 3.4}>
+              <ellipse cx="150" cy="196" rx="104" ry="126" stroke="url(#haloRose)" className="sofey-loop-a" style={{ transformOrigin: '150px 196px' }} />
+              <ellipse cx="150" cy="196" rx="112" ry="120" stroke="url(#haloMint)" className="sofey-loop-b" style={{ transformOrigin: '150px 196px' }} />
+            </g>
+            {/* the fine loops themselves */}
+            <ellipse cx="150" cy="196" rx="104" ry="126" stroke="url(#haloRose)" strokeWidth={1.1 + ringLevel * 0.9} opacity={0.9} className="sofey-loop-a" style={{ transformOrigin: '150px 196px' }} />
+            <ellipse cx="150" cy="196" rx="112" ry="120" stroke="url(#haloMint)" strokeWidth={1 + ringLevel * 0.9} opacity={0.85} className="sofey-loop-b" style={{ transformOrigin: '150px 196px' }} />
+            <ellipse cx="150" cy="196" rx="120" ry="132" stroke="url(#haloRose)" strokeWidth={0.8 + ringLevel * 0.5} opacity={0.4 + ringLevel * 0.35} className="sofey-loop-c" style={{ transformOrigin: '150px 196px' }} />
+            <ellipse cx="150" cy="196" rx="96" ry="118" stroke="url(#haloMint)" strokeWidth={0.7 + ringLevel * 0.4} opacity={0.3 + ringLevel * 0.3} className="sofey-loop-d" style={{ transformOrigin: '150px 196px' }} />
+            {/* the small lights that drift with her voice */}
+            <g fill="#fff1e8" opacity={0.2 + ringLevel * 0.65}>
+              <circle cx="56" cy="148" r={1.5 + ringLevel * 1.5} />
+              <circle cx="248" cy="126" r={1.2 + ringLevel * 1.3} />
+              <circle cx="234" cy="270" r={1.4 + ringLevel * 1.4} />
+              <circle cx="70" cy="264" r={1.1 + ringLevel * 1.2} />
+              <circle cx="150" cy="62" r={1.3 + ringLevel * 1.2} />
+            </g>
           </g>
         </svg>
       </div>
       <div className="absolute inset-x-0 bottom-0 h-[48%] pointer-events-none" style={{ background: 'linear-gradient(to top,#0B0A10 35%,rgba(11,10,16,0.0))' }} aria-hidden="true" />
       <style>{`
-        @keyframes sofeyHaloA{0%{transform:rotate(-3deg) scale(1)}50%{transform:rotate(3deg) scale(1.03)}100%{transform:rotate(-3deg) scale(1)}}
-        @keyframes sofeyHaloB{0%{transform:rotate(4deg) scale(1.02)}50%{transform:rotate(-4deg) scale(0.98)}100%{transform:rotate(4deg) scale(1.02)}}
-        .sofey-halo-a{transform-origin:150px 200px;animation:sofeyHaloA 6s ease-in-out infinite}
-        .sofey-halo-b{transform-origin:150px 200px;animation:sofeyHaloB 8s ease-in-out infinite}
-        @media (prefers-reduced-motion: reduce){.sofey-halo-a,.sofey-halo-b{animation:none}}
+        @keyframes sofeyLoopA{0%{transform:rotate(-19deg) scale(1)}50%{transform:rotate(-13deg) scale(1.02)}100%{transform:rotate(-19deg) scale(1)}}
+        @keyframes sofeyLoopB{0%{transform:rotate(13deg) scale(1.01)}50%{transform:rotate(7deg) scale(0.99)}100%{transform:rotate(13deg) scale(1.01)}}
+        @keyframes sofeyLoopC{0%{transform:rotate(26deg) scale(0.99)}50%{transform:rotate(31deg) scale(1.03)}100%{transform:rotate(26deg) scale(0.99)}}
+        @keyframes sofeyLoopD{0%{transform:rotate(-31deg) scale(1.02)}50%{transform:rotate(-24deg) scale(1)}100%{transform:rotate(-31deg) scale(1.02)}}
+        .sofey-loop-a{animation:sofeyLoopA 7s ease-in-out infinite}
+        .sofey-loop-b{animation:sofeyLoopB 9s ease-in-out infinite}
+        .sofey-loop-c{animation:sofeyLoopC 11s ease-in-out infinite}
+        .sofey-loop-d{animation:sofeyLoopD 13s ease-in-out infinite}
+        @media (prefers-reduced-motion: reduce){.sofey-loop-a,.sofey-loop-b,.sofey-loop-c,.sofey-loop-d{animation:none}}
       `}</style>
 
       {/* Top zone */}
