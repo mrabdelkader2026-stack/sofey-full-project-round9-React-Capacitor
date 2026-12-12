@@ -1,9 +1,11 @@
 // @ts-nocheck -- ported verbatim from the original Clara app
 /**
- * Groq speaks the OpenAI chat-completions API, while Clara's handlers call the
- * Gemini-shaped ai.models.generateContent(). This adapter maps one onto the
- * other for text chat. Voices, books, transcription and live calls still need
- * a Google Gemini key, and say so instead of failing silently.
+ * Adapter for every OpenAI-compatible provider (Groq, OpenAI, OpenRouter,
+ * Together, Qwen, Z.ai, anything else he adds with a base URL).
+ *
+ * Clara's handlers call the Gemini-shaped ai.models.generateContent(), so this
+ * maps one onto the other for text chat. Voices, books, transcription and live
+ * calls still need a Google Gemini key, and say so instead of failing silently.
  */
 import { GROQ_BASE_URL, GROQ_MODEL } from './aiProvider';
 
@@ -45,11 +47,33 @@ function toMessages(contents: any, systemInstruction: any): Array<{ role: string
   return messages;
 }
 
-export class GroqClient {
-  private key: string;
+/** Turns the provider's own words into something he can act on. */
+function explain(status: number, detail: string, label: string): string {
+  const d = (detail || '').toLowerCase();
+  if (status === 401) return `${label} did not accept this key. Copy it again from the provider's dashboard.`;
+  if (status === 403 && /country|region|territory|not available|blocked|forbidden/.test(d)) {
+    return `${label} refuses this region. Turn on a VPN and try again, or add another provider below this one.`;
+  }
+  if (status === 403) return `${label} refused the key (HTTP 403). ${detail}`.trim();
+  if (status === 404 || /model_not_found|does not exist|no such model/.test(d)) {
+    return `${label} does not have this model. Open the provider's model list and put its exact id in the Model field. ${detail}`.trim();
+  }
+  if (status === 429) return `${label} is rate-limited right now. Sofey will use the next provider and come back to this one.`;
+  if (status >= 500) return `${label} had a server error (HTTP ${status}).`;
+  return `${label} rejected the request (HTTP ${status}). ${detail}`.trim();
+}
 
-  constructor(apiKey: string) {
+export class OpenAiCompatClient {
+  private key: string;
+  private baseUrl: string;
+  private model: string;
+  private label: string;
+
+  constructor(apiKey: string, baseUrl: string, model: string, label = 'This provider') {
     this.key = apiKey;
+    this.baseUrl = (baseUrl || '').replace(/\/$/, '');
+    this.model = model;
+    this.label = label;
   }
 
   readonly live = {
@@ -62,17 +86,18 @@ export class GroqClient {
     generateContent: async (params: any) => {
       const model = String(params?.model || '');
       if (VOICE_ONLY.test(model)) {
-        throw new Error('Groq handles text chat only. Voices, books, transcription and live calls need a Google Gemini key.');
+        throw new Error('This provider handles text chat only. Voices, books, transcription and live calls need a Google Gemini key.');
       }
+      if (!this.baseUrl) throw new Error(`${this.label} has no base URL set. Add it in Settings.`);
 
       const body = {
-        model: GROQ_MODEL,
+        model: this.model || GROQ_MODEL,
         messages: toMessages(params?.contents, params?.config?.systemInstruction),
         temperature: 0.7,
         max_tokens: 1024,
       };
 
-      const res = await fetch(`${GROQ_BASE_URL}/chat/completions`, {
+      const res = await fetch(`${this.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -85,12 +110,13 @@ export class GroqClient {
         let detail = '';
         try {
           const err = await res.json();
-          detail = String(err?.error?.message || '');
+          detail = String(err?.error?.message || err?.message || '');
         } catch {
           detail = '';
         }
-        const error: any = new Error(detail || `Groq rejected the request (HTTP ${res.status}).`);
+        const error: any = new Error(explain(res.status, detail, this.label));
         error.status = res.status;
+        error.retryAfterMs = Number(res.headers.get('retry-after') || 0) * 1000 || 0;
         throw error;
       }
 
@@ -110,7 +136,12 @@ export class GroqClient {
   };
 }
 
-export function makeGroqClient(apiKey: string | undefined): GroqClient {
-  if (!apiKey) throw new Error('No Groq API key is set.');
-  return new GroqClient(apiKey);
+export function makeOpenAiClient(apiKey: string | undefined, baseUrl: string, model: string, label?: string): OpenAiCompatClient {
+  if (!apiKey) throw new Error('No API key is set for this provider.');
+  return new OpenAiCompatClient(apiKey, baseUrl, model, label);
+}
+
+/** Older callers asked for Groq by name. */
+export function makeGroqClient(apiKey: string | undefined, model = GROQ_MODEL): OpenAiCompatClient {
+  return makeOpenAiClient(apiKey, GROQ_BASE_URL, model, 'Groq');
 }
