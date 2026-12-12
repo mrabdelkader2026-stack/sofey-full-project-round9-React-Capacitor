@@ -2,14 +2,17 @@
 /**
  * The online AI providers the user added himself. Nothing is built in: the
  * list starts empty, each row carries its own key, and requests go to the
- * first row with a key. When that one hits a limit or fails, the next row is
- * tried automatically.
+ * first row with a key. When that one hits its limit or fails, the next row
+ * is tried automatically.
+ *
+ * Every provider except Google speaks the OpenAI chat-completions shape, so
+ * one adapter covers them all; Google uses the Gemini client.
  *
  * Keys never leave the phone except to the provider they belong to.
  */
 import { getGeminiKey, setGeminiKey } from './geminiKey';
 
-export type ProviderKind = 'google' | 'groq' | 'openai';
+export type ProviderKind = 'google' | 'groq' | 'openai' | 'openrouter' | 'together' | 'qwen' | 'zai' | 'custom';
 /** Older code asked for the active provider by name; the kind is the same thing. */
 export type OnlineProvider = ProviderKind;
 
@@ -18,17 +21,46 @@ export interface ProviderEntry {
   kind: ProviderKind;
   label: string;
   key: string;
-  /** Only used by custom OpenAI-compatible providers. */
+  /** Empty for Google; used by every OpenAI-compatible provider. */
   baseUrl: string;
   model: string;
+}
+
+export interface ProviderPreset {
+  kind: ProviderKind;
+  label: string;
+  baseUrl: string;
+  model: string;
+  keysUrl: string;
 }
 
 const LIST_KEY = 'sofey_providers_v1';
 const LEGACY_GROQ_KEY = 'clara_groq_key_v1';
 
 export const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
-export const GROQ_MODEL = 'qwen/qwen3.8-27b';
+/** Groq's featured free-plan model, and it supports tool use. */
+export const GROQ_MODEL = 'openai/gpt-oss-120b';
 export const GOOGLE_MODEL = 'gemini-3.1-flash-lite';
+
+/**
+ * The providers he can add. Each preset only fills in the base URL and a
+ * starting model; both stay editable, so a renamed model is a one-field fix
+ * instead of a new build.
+ */
+export const PRESETS: ProviderPreset[] = [
+  { kind: 'google', label: 'Google Gemini', baseUrl: '', model: GOOGLE_MODEL, keysUrl: 'https://aistudio.google.com/apikey' },
+  { kind: 'groq', label: 'Groq', baseUrl: GROQ_BASE_URL, model: GROQ_MODEL, keysUrl: 'https://console.groq.com/keys' },
+  { kind: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', keysUrl: 'https://platform.openai.com/api-keys' },
+  { kind: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o-mini', keysUrl: 'https://openrouter.ai/keys' },
+  { kind: 'together', label: 'Together', baseUrl: 'https://api.together.xyz/v1', model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', keysUrl: 'https://api.together.ai/settings/api-keys' },
+  { kind: 'qwen', label: 'Qwen (DashScope)', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', keysUrl: 'https://bailian.console.alibabacloud.com/' },
+  { kind: 'zai', label: 'Z.ai (GLM)', baseUrl: 'https://api.z.ai/api/paas/v4', model: 'glm-4.6', keysUrl: 'https://z.ai/manage-apikey/apikey-list' },
+  { kind: 'custom', label: 'Other (OpenAI-compatible)', baseUrl: '', model: '', keysUrl: '' },
+];
+
+export function presetFor(kind: ProviderKind): ProviderPreset {
+  return PRESETS.find((p) => p.kind === kind) || PRESETS[PRESETS.length - 1];
+}
 
 const listeners = new Set<() => void>();
 function emit() {
@@ -43,24 +75,25 @@ export function onProviderChange(fn: () => void): () => void {
 }
 
 export function defaultLabel(kind: ProviderKind): string {
-  return kind === 'groq' ? 'Groq' : kind === 'openai' ? 'Custom provider' : 'Google Gemini';
+  return presetFor(kind).label;
 }
 
 function asKind(value: unknown): ProviderKind {
-  return value === 'groq' ? 'groq' : value === 'openai' ? 'openai' : 'google';
+  return (PRESETS.some((p) => p.kind === value) ? value : 'google') as ProviderKind;
 }
 
 function clean(raw: any, index: number): ProviderEntry | null {
   const key = String(raw?.key || '').trim();
   if (!key) return null;
   const kind = asKind(raw?.kind);
+  const preset = presetFor(kind);
   return {
     id: String(raw?.id || `p${index}-${key.slice(-6)}`),
     kind,
-    label: String(raw?.label || '').trim() || defaultLabel(kind),
+    label: String(raw?.label || '').trim() || preset.label,
     key,
-    baseUrl: String(raw?.baseUrl || '').trim() || (kind === 'groq' ? GROQ_BASE_URL : ''),
-    model: String(raw?.model || '').trim() || (kind === 'groq' ? GROQ_MODEL : kind === 'google' ? GOOGLE_MODEL : ''),
+    baseUrl: String(raw?.baseUrl ?? preset.baseUrl).trim(),
+    model: String(raw?.model || preset.model).trim(),
   };
 }
 
@@ -114,8 +147,12 @@ export function removeProvider(id: string) {
   writeList(listProviders().filter((e) => e.id !== id));
 }
 
+export function updateProvider(id: string, patch: Partial<Pick<ProviderEntry, 'key' | 'model' | 'baseUrl' | 'label'>>) {
+  writeList(listProviders().map((e) => (e.id === id ? { ...e, ...patch } : e)));
+}
+
 export function setProviderKey(id: string, key: string) {
-  writeList(listProviders().map((e) => (e.id === id ? { ...e, key: key.trim() } : e)));
+  updateProvider(id, { key: key.trim() });
 }
 
 /** Moves a row up (-1) or down (1): the order is the failover order. */
