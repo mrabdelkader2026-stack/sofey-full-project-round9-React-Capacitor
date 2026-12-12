@@ -1,5 +1,6 @@
 // @ts-nocheck -- ported verbatim from the original Clara app
 import { authFetch } from './lib/backend';
+import { exportJsonFile } from './lib/backup';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Brain,
@@ -1678,13 +1679,12 @@ export default function App() {
       activityEntries,
       devices,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'clara-assistant-data.json';
-    a.click();
-    URL.revokeObjectURL(url);
+    // A plain <a download> click does nothing inside the Android app, so the export
+    // goes through the same save-and-share path as the backup file.
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    void exportJsonFile(`sofey-data-${stamp}.json`, JSON.stringify(payload, null, 2)).catch((err) => {
+      window.alert(`Could not save the file: ${err instanceof Error ? err.message : String(err)}`);
+    });
   };
 
   const handleResetMemory = () => {
@@ -2564,4 +2564,4 @@ export default function App() {
       />
     </div>
   );
-        }
+                                     }
