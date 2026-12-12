@@ -3,6 +3,7 @@ import { Check, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { CompanionProfile } from '../types';
 import { LooksCard } from './LooksCard';
 import { HerVoicePicker } from './HerVoicePicker';
+import { SofeyVoiceCard } from './SofeyVoiceCard';
 import { BehaviorCard, MoodPackCard, ToneCard } from './PersonaExtras';
 import {
   PERSONA_EVENT,
@@ -178,6 +179,7 @@ export const PersonaStudioView: React.FC<PersonaStudioViewProps> = ({
       {/* Scrolled half of the board: mood clips, voice, behavior. */}
       <MoodPackCard />
       <HerVoicePicker profile={profile} nickname={nickname} online={online} onUpdateProfile={onUpdateProfile} onBeforePreview={onBeforePreview} />
+      <SofeyVoiceCard />
       <BehaviorCard personaName={profile.name} onUpdateProfile={onUpdateProfile} />
     </div>
   );
