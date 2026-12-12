@@ -232,7 +232,7 @@ public class SofeyTtsPlugin extends Plugin {
                 OfflineTts tts = engine(language);
                 float speed = speedArg != null ? speedArg : ("en".equals(language) ? EN_SPEED : AR_SPEED);
                 int sid = "en".equals(language) ? 0 : AR_SID;
-                int sampleRate = tts.getSampleRate();
+                int sampleRate = tts.sampleRate();
                 openTrack(sampleRate);
                 notifyListeners("ttsStart", new JSObject().put("lang", language));
                 for (String part : parts) {
@@ -414,9 +414,10 @@ public class SofeyTtsPlugin extends Plugin {
         unpack(archive, modelsDir());
         archive.delete();
 
+        // Writing nothing creates the file; an empty marker is all this needs.
         File flag = readyFlag(lang);
         try (OutputStream ignored = new FileOutputStream(flag)) {
-            flag.setLength(0);
+            ignored.flush();
         }
     }
 
