@@ -6,32 +6,44 @@
  */
 import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import type { GoogleGenAI } from '@google/genai';
-import { getActiveOnlineKey, getOnlineProvider, otherProviderKey } from './aiProvider';
-import { makeGroqClient } from './groqClient';
+import { providerChain, type ProviderEntry } from './aiProvider';
+import { makeOpenAiClient } from './groqClient';
+import { canUseProvider, noteProviderLimited, noteProviderUse } from './onlineBudget';
 import type { TextFetcher } from './booksCore';
 
 type Core = typeof import('./claraCore');
 let corePromise: Promise<Core> | null = null;
 const core = () => (corePromise ??= import('./claraCore'));
 
-let cached: { key: string; provider: string; ai: any } | null = null;
+let cached: { key: string; kind: string; model: string; ai: any } | null = null;
 
 /**
- * The online client for the provider the user picked: Google's Gemini client,
- * or the Groq adapter that speaks the same generateContent() shape.
+ * The client for one row of his provider list: Google's Gemini client, or the
+ * OpenAI-compatible adapter that speaks the same generateContent() shape.
  */
-async function clientFor(provider: string, key: string): Promise<any> {
-  if (provider === 'groq') return makeGroqClient(key);
-  const { makeAIClient } = await core();
-  return makeAIClient(key);
+async function clientFor(entry: ProviderEntry): Promise<any> {
+  if (entry.kind === 'google') {
+    const { makeAIClient } = await core();
+    return makeAIClient(entry.key);
+  }
+  return makeOpenAiClient(entry.key, entry.baseUrl, entry.model, entry.label);
+}
+
+/** The first provider that is not cooling down and is inside its own published cap. */
+export function activeProvider(): ProviderEntry | null {
+  const chain = providerChain();
+  return chain.find((entry) => canUseProvider(entry.kind)) || chain[0] || null;
 }
 
 export async function directAi(): Promise<any> {
-  const provider = getOnlineProvider();
-  const key = getActiveOnlineKey();
-  if (cached?.key === key && cached.provider === provider) return cached.ai;
-  const ai = await clientFor(provider, key);
-  cached = { key, provider, ai };
+  const entry = activeProvider();
+  if (!entry) {
+    const { makeAIClient } = await core();
+    return makeAIClient('');
+  }
+  if (cached?.key === entry.key && cached.kind === entry.kind && cached.model === entry.model) return cached.ai;
+  const ai = await clientFor(entry);
+  cached = { key: entry.key, kind: entry.kind, model: entry.model, ai };
   return ai;
 }
 
@@ -110,6 +122,7 @@ export async function directFetch(path: string, init: RequestInit = {}): Promise
   const handler = handlers[route];
   if (!handler || method !== 'POST') return json(404, { error: 'Not found.' });
 
+  const active = activeProvider();
   let ai: any;
   try {
     ai = await directAi();
@@ -117,17 +130,29 @@ export async function directFetch(path: string, init: RequestInit = {}): Promise
     return json(401, { error: (err as Error).message, code: 401 });
   }
   let out = await handler(ai, body);
+  if (out.status === 429) {
+    // Its own limit: keep it out of the way for a while, then move on.
+    if (active) noteProviderLimited(active.kind, 60_000);
+  } else if (out.status < 500) {
+    if (active) noteProviderUse(active.kind);
+  }
 
-  // Provider failover: a rate limit or an outage on the chosen provider should not
-  // end the conversation when the other provider has a key too.
+  // Provider failover: a rate limit or an outage on one provider should not end
+  // the conversation when another provider in his list has a key.
   if (out.status === 429 || out.status >= 500) {
-    const fallback = otherProviderKey();
-    if (fallback) {
+    for (const next of providerChain()) {
+      if (active && next.id === active.id) continue;
+      if (!canUseProvider(next.kind)) continue;
       try {
-        const second = await handler(await clientFor(fallback.provider, fallback.key), body);
-        if (second.status !== 429 && second.status < 500) out = second;
+        const second = await handler(await clientFor(next), body);
+        if (second.status !== 429 && second.status < 500) {
+          out = second;
+          noteProviderUse(next.kind);
+          break;
+        }
+        if (second.status === 429) noteProviderLimited(next.kind, 60_000);
       } catch {
-        /* keep the first answer */
+        /* try the next provider */
       }
     }
   }
