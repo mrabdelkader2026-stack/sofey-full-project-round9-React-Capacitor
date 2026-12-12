@@ -15,6 +15,7 @@ import com.k2fsa.sherpa.onnx.OfflineTtsConfig;
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig;
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig;
+import kotlin.jvm.functions.Function1;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -125,55 +126,37 @@ public class SofeyTtsPlugin extends Plugin {
             if ("ar".equals(lang)) {
                 if (arTts == null) {
                     File d = arModelDir();
-                    OfflineTtsSupertonicModelConfig supertonic = OfflineTtsSupertonicModelConfig.builder()
-                            .setDurationPredictor(new File(d, "duration_predictor.int8.onnx").getAbsolutePath())
-                            .setTextEncoder(new File(d, "text_encoder.int8.onnx").getAbsolutePath())
-                            .setVectorEstimator(new File(d, "vector_estimator.int8.onnx").getAbsolutePath())
-                            .setVocoder(new File(d, "vocoder.int8.onnx").getAbsolutePath())
-                            .setTtsJson(new File(d, "tts.json").getAbsolutePath())
-                            .setUnicodeIndexer(new File(d, "unicode_indexer.bin").getAbsolutePath())
-                            .setVoiceStyle(new File(d, "voice.bin").getAbsolutePath())
-                            .build();
-                    OfflineTtsModelConfig model = OfflineTtsModelConfig.builder()
-                            .setSupertonic(supertonic)
-                            .setNumThreads(2)
-                            .setDebug(false)
-                            .setProvider("cpu")
-                            .build();
-                    OfflineTtsConfig config = OfflineTtsConfig.builder()
-                            .setModel(model)
-                            .setRuleFsts("")
-                            .setRuleFars("")
-                            .setMaxNumSentences(1)
-                            .setSilenceScale(0.2f)
-                            .build();
-                    arTts = new OfflineTts(config);
+                    // The sherpa-onnx 2.0.4 AAR carries the Kotlin API: plain constructors, no builders.
+                    OfflineTtsSupertonicModelConfig supertonic = new OfflineTtsSupertonicModelConfig(
+                            new File(d, "duration_predictor.int8.onnx").getAbsolutePath(),
+                            new File(d, "text_encoder.int8.onnx").getAbsolutePath(),
+                            new File(d, "vector_estimator.int8.onnx").getAbsolutePath(),
+                            new File(d, "vocoder.int8.onnx").getAbsolutePath(),
+                            new File(d, "tts.json").getAbsolutePath(),
+                            new File(d, "unicode_indexer.bin").getAbsolutePath(),
+                            new File(d, "voice.bin").getAbsolutePath());
+                    OfflineTtsModelConfig model = new OfflineTtsModelConfig(
+                            null, null, null, null, null, null, supertonic, 2, false, "cpu");
+                    OfflineTtsConfig config = new OfflineTtsConfig(model, "", "", 1, 0.2f);
+                    arTts = new OfflineTts(null, config);
                 }
                 return arTts;
             }
             if (enTts == null) {
                 File d = enModelDir();
-                OfflineTtsVitsModelConfig vits = OfflineTtsVitsModelConfig.builder()
-                        .setModel(new File(d, "en_US-amy-medium.onnx").getAbsolutePath())
-                        .setTokens(new File(d, "tokens.txt").getAbsolutePath())
-                        .setDataDir(new File(d, "espeak-ng-data").getAbsolutePath())
-                        .setLexicon("")
-                        .setDictDir("")
-                        .build();
-                OfflineTtsModelConfig model = OfflineTtsModelConfig.builder()
-                        .setVits(vits)
-                        .setNumThreads(2)
-                        .setDebug(false)
-                        .setProvider("cpu")
-                        .build();
-                OfflineTtsConfig config = OfflineTtsConfig.builder()
-                        .setModel(model)
-                        .setRuleFsts("")
-                        .setRuleFars("")
-                        .setMaxNumSentences(1)
-                        .setSilenceScale(0.2f)
-                        .build();
-                enTts = new OfflineTts(config);
+                OfflineTtsVitsModelConfig vits = new OfflineTtsVitsModelConfig(
+                        new File(d, "en_US-amy-medium.onnx").getAbsolutePath(),
+                        "",
+                        new File(d, "tokens.txt").getAbsolutePath(),
+                        new File(d, "espeak-ng-data").getAbsolutePath(),
+                        "",
+                        0.667f,
+                        0.8f,
+                        1.0f);
+                OfflineTtsModelConfig model = new OfflineTtsModelConfig(
+                        vits, null, null, null, null, null, null, 2, false, "cpu");
+                OfflineTtsConfig config = new OfflineTtsConfig(model, "", "", 1, 0.2f);
+                enTts = new OfflineTts(null, config);
             }
             return enTts;
         }
@@ -221,7 +204,7 @@ public class SofeyTtsPlugin extends Plugin {
                 call.resolve(result);
             } catch (Exception error) {
                 Log.e(TAG, "model download failed", error);
-                call.reject("Could not install the voice: " + error.getMessage(), error);
+                call.reject("Could not install the voice: " + error.getMessage(), "tts_download_failed", asException(error));
             }
         }, "sofey-tts-download").start();
     }
@@ -254,11 +237,15 @@ public class SofeyTtsPlugin extends Plugin {
                 notifyListeners("ttsStart", new JSObject().put("lang", language));
                 for (String part : parts) {
                     if (stopRequested.get()) break;
-                    tts.generateWithCallback(part, sid, speed, samples -> {
-                        if (stopRequested.get()) return 0;
-                        writeSamples(samples);
-                        return 1;
-                    });
+                    final Function1<float[], Integer> onSamples = new Function1<float[], Integer>() {
+                        @Override
+                        public Integer invoke(float[] samples) {
+                            if (stopRequested.get()) return 0;
+                            writeSamples(samples);
+                            return 1;
+                        }
+                    };
+                    tts.generateWithCallback(part, sid, speed, onSamples);
                 }
                 releaseTrack();
                 JSObject done = new JSObject();
@@ -268,7 +255,7 @@ public class SofeyTtsPlugin extends Plugin {
             } catch (Throwable error) {
                 Log.e(TAG, "speak failed", error);
                 releaseTrack();
-                call.reject("speak-failed: " + error.getMessage(), error);
+                call.reject("speak-failed: " + error.getMessage(), "tts_speak_failed", asException(error));
             } finally {
                 speakThread = null;
             }
@@ -281,6 +268,10 @@ public class SofeyTtsPlugin extends Plugin {
         stopRequested.set(true);
         releaseTrack();
         call.resolve();
+    }
+
+    private static Exception asException(Throwable error) {
+        return error instanceof Exception ? (Exception) error : new Exception(error);
     }
 
     // ---------------------------------------------------------------- audio out
