@@ -9,6 +9,7 @@ import { toMediaSpeaker } from './audioOut';
 import { speechVolume } from './audioFocus';
 import { cleanForSpeech } from './speechText';
 import { getActiveVoiceMode, getModeVoice, hasModeOverride } from './modeVoices';
+import { speakNative, stopNativeSpeech } from './nativeTts';
 
 let speakingToken = 0;
 
@@ -137,6 +138,10 @@ export async function speakOnDevice(rawText: string, opts: { rate?: number; pitc
   const pitch = opts.pitch ?? prefs.pitch;
   if (Capacitor.isNativePlatform()) {
     await toMediaSpeaker();
+    // Sofey's own neural voices first: Supertonic F1 for Arabic, Piper amy for English.
+    // If the model is not installed, or the engine fails, this returns false and the phone's
+    // own TextToSpeech speaks instead - the old path below is untouched.
+    if (await speakNative(text, { lang: lang2, speed: opts.rate, isCurrent: () => token === speakingToken })) return;
     let voice: number | undefined;
     try {
       const list = (await TextToSpeech.getSupportedVoices()).voices;
@@ -177,6 +182,11 @@ export async function speakOnDevice(rawText: string, opts: { rate?: number; pitc
 
 export async function stopDeviceSpeech(): Promise<void> {
   speakingToken++;
+  try {
+    await stopNativeSpeech();
+  } catch {
+    // nothing playing
+  }
   try {
     if (Capacitor.isNativePlatform()) await TextToSpeech.stop();
     else if ('speechSynthesis' in window) window.speechSynthesis.cancel();
