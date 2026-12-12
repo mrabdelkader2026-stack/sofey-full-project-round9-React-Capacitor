@@ -22,6 +22,9 @@ const EXCLUDED = new Set([
   'clara_gemini_key_v1',
   'clara_brain_v1',
   'clara_offline_queue_v1',
+  // Provider keys are secrets: they are never written into a file he might share.
+  'sofey_providers_v1',
+  'clara_groq_key_v1',
 ]);
 const CONNECTORS_KEY = 'sofey_connectors_v1';
 export const BACKUP_FORMAT = 'sofey-backup';
@@ -79,29 +82,51 @@ export function summarize(b: BackupFile): BackupSummary {
   return { keys: Object.keys(b.items).length, messages };
 }
 
+/**
+ * Writes a JSON file the way a phone can actually keep it: on Android it goes to the
+ * app's Documents folder and opens the share sheet (so he can put it in Downloads,
+ * Drive or Files); in a browser it downloads. An <a download> click does nothing
+ * inside the Android WebView, which is why "Export data" used to look dead.
+ */
+export async function exportJsonFile(fileName: string, json: string): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    let uri = '';
+    try {
+      const written = await Filesystem.writeFile({
+        path: fileName,
+        data: json,
+        directory: Directory.Documents,
+        encoding: Encoding.UTF8,
+        recursive: true,
+      });
+      uri = written.uri;
+    } catch {
+      const cached = await Filesystem.writeFile({
+        path: fileName,
+        data: json,
+        directory: Directory.Cache,
+        encoding: Encoding.UTF8,
+      });
+      uri = cached.uri;
+    }
+    await Share.share({ title: fileName, files: [uri], dialogTitle: 'Save this file' });
+    return;
+  }
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 /** Saves the backup file and opens the share sheet (phone) or downloads it (browser). */
 export async function exportBackup(): Promise<{ fileName: string; summary: BackupSummary }> {
   const backup = buildBackup();
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const fileName = `sofey-backup-${stamp}.json`;
-  const json = JSON.stringify(backup);
-  if (Capacitor.isNativePlatform()) {
-    const written = await Filesystem.writeFile({
-      path: fileName,
-      data: json,
-      directory: Directory.Cache,
-      encoding: Encoding.UTF8,
-    });
-    await Share.share({ title: 'Sofey backup', files: [written.uri], dialogTitle: 'Save your Sofey backup' });
-  } else {
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
+  await exportJsonFile(fileName, JSON.stringify(backup));
   return { fileName, summary: summarize(backup) };
 }
 
