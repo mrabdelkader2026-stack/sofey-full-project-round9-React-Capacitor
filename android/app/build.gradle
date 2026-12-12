@@ -65,6 +65,8 @@ dependencies {
     // .tar.bz2 model archives the plugin downloads at runtime.
     implementation files('libs/sherpa-onnx.aar')
     implementation 'org.apache.commons:commons-compress:1.26.2'
+    // The sherpa AAR is a Kotlin library and it ships no POM, so its stdlib comes from here.
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.1.20'
 }
 
 apply from: 'capacitor.build.gradle'
