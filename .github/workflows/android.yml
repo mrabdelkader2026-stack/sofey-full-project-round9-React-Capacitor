@@ -47,6 +47,16 @@ jobs:
           if [ ! -d android ]; then npx --yes cap add android; fi
           npx --yes cap sync android
 
+      # Sofey's offline neural voices need the sherpa-onnx runtime. It is a 58 MB binary, so it is
+      # fetched here instead of living in the repo; android/app/build.gradle depends on the file.
+      - name: Fetch the sherpa-onnx runtime for the offline voices
+        run: |
+          mkdir -p android/app/libs
+          curl -sSL --retry 3 --retry-delay 5 -o android/app/libs/sherpa-onnx.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+          ls -l android/app/libs/sherpa-onnx.aar
+          unzip -l android/app/libs/sherpa-onnx.aar | head -20
+
       - name: Make gradlew executable
         run: chmod +x android/gradlew
 
