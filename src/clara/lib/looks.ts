@@ -36,7 +36,9 @@ export interface Look {
 // Only list animated looks whose complete media set is bundled in the app.
 // Additional looks can be added here when their own clips and poster are included.
 export const LOOKS: Look[] = [
-  { id: 'sofia', name: 'Sofey', vibe: 'Calm, warm and expressive', clips: ['idle', 'calm', 'happy', 'joyful', 'thinking', 'affectionate', 'shy', 'flirty'] },
+  // Only the clips that ship in public/looks/sofia. Anything else falls back
+  // through FALLBACK, and a clip he adds from the phone still wins.
+  { id: 'sofia', name: 'Sofey', vibe: 'Calm, warm and expressive', clips: ['idle', 'calm', 'happy'] },
 ];
 
 /** Which clip to use when a look has no clip for an expression. */
