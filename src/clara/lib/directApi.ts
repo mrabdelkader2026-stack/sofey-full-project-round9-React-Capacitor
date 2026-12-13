@@ -15,7 +15,7 @@ type Core = typeof import('./claraCore');
 let corePromise: Promise<Core> | null = null;
 const core = () => (corePromise ??= import('./claraCore'));
 
-let cached: { key: string; kind: string; model: string; ai: any } | null = null;
+let cached: { id: string; key: string; kind: string; model: string; baseUrl: string; label: string; ai: any } | null = null;
 
 /**
  * The client for one row of his provider list: Google's Gemini client, or the
@@ -41,17 +41,15 @@ export async function directAi(): Promise<any> {
     const { makeAIClient } = await core();
     return makeAIClient('');
   }
-  if (cached?.key === entry.key && cached.kind === entry.kind && cached.model === entry.model) return cached.ai;
+  if (cached?.id === entry.id && cached.key === entry.key && cached.kind === entry.kind && cached.model === entry.model && cached.baseUrl === entry.baseUrl && cached.label === entry.label) return cached.ai;
   const ai = await clientFor(entry);
-  cached = { key: entry.key, kind: entry.kind, model: entry.model, ai };
+  cached = { ...entry, ai };
   return ai;
 }
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
-
-const NETWORK_RE = /failed to fetch|network|load failed|fetch failed|err_internet|err_name_not_resolved|timed? ?out/i;
 
 /** Book downloads go through Android's native HTTP, which isn't blocked by CORS. */
 const nativeFetcher: TextFetcher = async (url, accept, timeoutMs) => {
@@ -122,44 +120,32 @@ export async function directFetch(path: string, init: RequestInit = {}): Promise
   const handler = handlers[route];
   if (!handler || method !== 'POST') return json(404, { error: 'Not found.' });
 
-  const active = activeProvider();
-  let ai: any;
-  try {
-    ai = await directAi();
-  } catch (err) {
-    return json(401, { error: (err as Error).message, code: 401 });
-  }
-  let out = await handler(ai, body);
-  if (out.status === 429) {
-    // Its own limit: keep it out of the way for a while, then move on.
-    if (active) noteProviderLimited(active.kind, 60_000);
-  } else if (out.status < 500) {
-    if (active) noteProviderUse(active.kind);
-  }
-
-  // Provider failover: a rate limit or an outage on one provider should not end
-  // the conversation when another provider in his list has a key.
-  if (out.status === 429 || out.status >= 500) {
-    for (const next of providerChain()) {
-      if (active && next.id === active.id) continue;
-      if (!canUseProvider(next.kind)) continue;
-      try {
-        const second = await handler(await clientFor(next), body);
-        if (second.status !== 429 && second.status < 500) {
-          out = second;
-          noteProviderUse(next.kind);
-          break;
-        }
-        if (second.status === 429) noteProviderLimited(next.kind, 60_000);
-      } catch {
-        /* try the next provider */
+  const failures: string[] = [];
+  const chain = providerChain();
+  for (const entry of chain) {
+    if (!canUseProvider(entry.kind)) {
+      failures.push(`${entry.label}: waiting for its rate limit or cooldown to reset.`);
+      continue;
+    }
+    try {
+      const out = await handler(await clientFor(entry), body);
+      if (out.status >= 200 && out.status < 300) {
+        noteProviderUse(entry.kind);
+        return json(out.status, out.body);
       }
+      if (out.status === 429) noteProviderLimited(entry.kind, 60_000);
+      else if (out.status < 500) noteProviderUse(entry.kind);
+      const original = String((out.body as { error?: string } | null)?.error || 'Request refused.');
+      const detail = original.split(entry.key).join('[hidden]').replace(/https?:\/\/\S+/gi, '[link hidden]');
+      failures.push(`${entry.label} (HTTP ${out.status}): ${detail.slice(0, 240)}`);
+    } catch (err) {
+      const original = err instanceof Error ? err.message : 'Request failed.';
+      const detail = original.split(entry.key).join('[hidden]').replace(/https?:\/\/\S+/gi, '[link hidden]');
+      failures.push(`${entry.label}: ${detail.slice(0, 240)}`);
     }
   }
-  const msg = String((out.body as { error?: string } | null)?.error || '');
-  // The handlers turn every error into JSON; a lost connection should switch the app to offline mode instead.
-  if (out.status >= 500 && NETWORK_RE.test(msg)) throw new TypeError(`Network request failed: ${msg}`);
-  return json(out.status, out.body);
+  if (!chain.length) return json(401, { error: 'No online provider is configured.' });
+  return json(502, { error: `No online provider could reply. ${failures.join(' • ')}` });
 }
 
 /**
@@ -181,7 +167,9 @@ export class LocalLiveSocket {
   constructor() {
     void (async () => {
       try {
-        const [{ createLiveBridge }, ai] = await Promise.all([core(), directAi()]);
+        const gemini = providerChain().find((entry) => entry.kind === 'google');
+        if (!gemini) throw new Error('No Gemini Live key configured.');
+        const [{ createLiveBridge }, ai] = await Promise.all([core(), clientFor(gemini)]);
         if (this.readyState >= 2) return;
         this.bridge = createLiveBridge(
           () => ai,
