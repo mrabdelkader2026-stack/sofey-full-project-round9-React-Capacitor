@@ -84,6 +84,7 @@ import { PersonaSlidersCard } from './components/PersonaSlidersCard';
 import { LivePhoneCallModal } from './components/LivePhoneCallModal';
 import { OfflineVoiceCall } from './components/OfflineVoiceCall';
 import { isDirectMode } from './lib/backend';
+import { providerKey } from './lib/aiProvider';
 import { GirlfriendView } from './components/GirlfriendView';
 import { CarMode } from './components/CarMode';
 import { Capacitor } from '@capacitor/core';
@@ -269,6 +270,7 @@ export default function App() {
 
   // Live Phone Call Modal
   const [callOpen, setCallOpen] = useState(false);
+  const [liveCallFailed, setLiveCallFailed] = useState(false);
 
   // A call that was open when the app was killed comes back so the conversation is
   // not lost. It comes back PAUSED: OfflineVoiceCall shows it and waits for Resume,
@@ -1353,7 +1355,7 @@ export default function App() {
       }
       return assistantMsg.text;
     } catch (err) {
-      if (isNetworkError(err)) {
+      if (isNetworkError(err) && !(err instanceof Error && err.message.startsWith('No online provider could reply.'))) {
         markBackendUnreachable();
         return answerOffline();
       }
@@ -1536,6 +1538,7 @@ export default function App() {
   const [postCall, setPostCall] = useState<{ lastUserLine: string } | null>(null);
   const handleHangUpCall = (callTranscript: LiveTranscriptEntry[] = []) => {
     setCallOpen(false);
+    setLiveCallFailed(false);
     const lastUserLine = [...callTranscript].reverse().find((t) => t.role === 'user')?.text || '';
     if (callTranscript.length > 0) setPostCall({ lastUserLine });
     if (callTranscript.length > 0) {
@@ -2347,9 +2350,10 @@ export default function App() {
       {/* Real-Time Phone Call Conversation Modal (Gemini Live API) */}
       {/* Without the user's own Gemini key, calls run fully on the device. */}
       <OfflineVoiceCall
-        open={callOpen && !isDirectMode()}
+        open={callOpen && (!online || !isDirectMode() || !providerKey('google') || liveCallFailed)}
         name={profile.name}
         avatarSrc={avatarSrc}
+        originalPortrait={profile.avatarId === 'original'}
         greeting={(() => {
           const hour = new Date().getHours();
           const daypart = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening';
@@ -2361,7 +2365,9 @@ export default function App() {
         onHangUp={handleHangUpCall}
       />
       <LivePhoneCallModal
-        open={callOpen && isDirectMode()}
+        open={callOpen && online && isDirectMode() && !!providerKey('google') && !liveCallFailed}
+        onUnavailable={() => setLiveCallFailed(true)}
+        originalPortrait={profile.avatarId === 'original'}
         profile={profile}
         avatarSrc={avatarSrc}
         mode={mode}
@@ -2564,4 +2570,4 @@ export default function App() {
       />
     </div>
   );
-                                     }
+        }
