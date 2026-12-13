@@ -1,10 +1,10 @@
 /**
- * Sofey's own offline voices: Supertonic 3 (Arabic, preset F1) and Piper en_US-amy-medium
- * (English), both running through the sherpa-onnx runtime on the CPU.
+ * Sofey's own offline voice: Supertonic 3 (preset F1) for Arabic and English,
+ * running through the sherpa-onnx runtime on the CPU.
  *
  * Nothing here is required for the app to speak: every entry point returns a "not available"
  * answer instead of throwing, and deviceSpeech.ts falls back to the phone's own TextToSpeech.
- * The models are downloaded on demand into app-private storage, never bundled in the APK.
+ * The shared model is downloaded on demand into app-private storage, never bundled in the APK.
  */
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
@@ -48,7 +48,7 @@ export function nativeTtsAvailable(): boolean {
   return Capacitor.isNativePlatform();
 }
 
-/** Which of the two neural voices are installed on this phone right now. */
+/** Whether the shared neural voice is installed for Arabic and English. */
 export async function nativeTtsStatus(force = false): Promise<SofeyTtsStatus> {
   if (!nativeTtsAvailable()) return { ar: false, en: false };
   if (cached && !force) return cached;
@@ -65,7 +65,7 @@ export async function nativeTtsReady(lang: SofeyTtsLang): Promise<boolean> {
   return lang === 'ar' ? status.ar : status.en;
 }
 
-/** Full status including where the models live and how big the downloads are. */
+/** Full status including where the model lives and how big the download is. */
 export async function nativeTtsModelsStatus(): Promise<SofeyTtsModelsStatus | null> {
   if (!nativeTtsAvailable()) return null;
   try {
@@ -77,10 +77,10 @@ export async function nativeTtsModelsStatus(): Promise<SofeyTtsModelsStatus | nu
   }
 }
 
-/** Downloads and installs the model(s) for the given languages. Resolves when installed. */
-export async function ensureNativeTtsModels(lang: SofeyTtsLang | 'ar,en'): Promise<SofeyTtsStatus> {
+/** Downloads and installs the shared Arabic and English model. */
+export async function ensureNativeTtsModels(): Promise<SofeyTtsStatus> {
   if (!nativeTtsAvailable()) return { ar: false, en: false };
-  const status = await plugin.ensureModels({ lang });
+  const status = await plugin.ensureModels({ lang: 'ar' });
   cached = status;
   return status;
 }
