@@ -31,11 +31,16 @@ import {
   VoiceStylePreset,
 } from '../types';
 import { AvatarPortrait } from './AvatarPortrait';
+import { getLookId } from '../lib/looks';
+
+const originalHaloMask = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="941" height="1672" preserveAspectRatio="none"><path fill="white" fill-rule="evenodd" d="M 0 0 H 100 V 100 H 0 Z M 44 2.4 C 36 2.8 29 5.8 24 9.8 C 18 15 17 20 16.5 25.5 C 16 32 15 37 12.5 43 C 11.8 46 9.2 48.8 7.2 52 C 5.2 56 7 65 6.5 74 C 5.8 82 7.4 90 9 100 H 98 C 95.5 95 94 91 91 86 C 89 78 90.2 69 91.5 62 C 92.7 54 89.3 48 84 45.3 C 80 43.7 77 43 75.2 41.4 C 76.8 36 72 32 72 28 C 72.8 21 70.8 16 66.9 11 C 63.5 6 55.7 2.2 44 2.4 Z"/></svg>')}")`;
 
 interface LivePhoneCallModalProps {
+  onUnavailable?: () => void;
   open: boolean;
   profile: CompanionProfile;
   avatarSrc: string | null;
+  originalPortrait?: boolean;
   mode: AssistantMode;
   partner?: PartnerSettings;
   memory?: string;
@@ -83,6 +88,8 @@ function base64PcmToFloat32(base64: string): Float32Array<ArrayBuffer> {
 }
 
 export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
+  onUnavailable,
+  originalPortrait,
   open,
   profile,
   avatarSrc,
@@ -113,6 +120,9 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   // The halo around her face follows the real voice level: his mic while he talks,
   // her audio while she talks. It decays back to rest when nobody is speaking.
   const [ringLevel, setRingLevel] = useState(0);
+
+  const unavailableRef = useRef(onUnavailable);
+  unavailableRef.current = onUnavailable;
 
   // Refs for callbacks to avoid stale closures inside onaudioprocess / ws.onmessage
   const wsRef = useRef<WebSocket | null>(null);
@@ -429,6 +439,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
               setCallActions((prev) => [...prev.slice(-3), summary]);
             }
           } else if (msg.type === 'error') {
+            if (unavailableRef.current) { unavailableRef.current(); return; }
             setStatus('error');
             setErrorMsg(msg.error || 'Live voice call encountered an error.');
           }
@@ -436,6 +447,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
 
         ws.onerror = () => {
           if (!cancelled) {
+            if (unavailableRef.current) { unavailableRef.current(); return; }
             setStatus('error');
             setErrorMsg('WebSocket voice connection failed.');
           }
@@ -609,48 +621,52 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
         <div className="absolute inset-x-0 top-0 bottom-0 overflow-hidden" style={{ WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)' }}>
           <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-full h-full" roundedClass="rounded-none" />
         </div>
-        <svg
-          viewBox="0 0 300 400"
-          className="absolute left-[1%] top-[4%] w-[98%] h-[62%] pointer-events-none"
-          style={{ transform: `scale(${pulse})`, transition: 'transform 90ms linear' }}
-          aria-hidden="true"
-        >
-          <defs>
-            <linearGradient id="haloRose" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stopColor="#ffc4b4" stopOpacity="0.95" />
-              <stop offset="0.55" stopColor="#ff8f7a" stopOpacity="0.5" />
-              <stop offset="1" stopColor="#ff8f7a" stopOpacity="0" />
-            </linearGradient>
-            <linearGradient id="haloMint" x1="1" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="#a8f6e2" stopOpacity="0.95" />
-              <stop offset="0.55" stopColor="#6fe8c8" stopOpacity="0.45" />
-              <stop offset="1" stopColor="#6fe8c8" stopOpacity="0" />
-            </linearGradient>
-            <filter id="haloGlow" x="-40%" y="-40%" width="180%" height="180%">
-              <feGaussianBlur stdDeviation="4.5" />
-            </filter>
-          </defs>
-          <g fill="none" strokeLinecap="round">
-            {/* soft glow pass behind the fine loops */}
-            <g filter="url(#haloGlow)" opacity={0.3 + ringLevel * 0.55} strokeWidth={2.6 + ringLevel * 3.4}>
-              <ellipse cx="150" cy="196" rx="104" ry="126" stroke="url(#haloRose)" className="sofey-loop-a" style={{ transformOrigin: '150px 196px' }} />
-              <ellipse cx="150" cy="196" rx="112" ry="120" stroke="url(#haloMint)" className="sofey-loop-b" style={{ transformOrigin: '150px 196px' }} />
+        {/* The original portrait is opaque, so knock out the rings along its silhouette. */}
+        {originalPortrait && getLookId() === 'photo' && <div className="absolute inset-0 pointer-events-none" style={{ WebkitMask: `${originalHaloMask} center / cover no-repeat`, mask: `${originalHaloMask} center / cover no-repeat` }}>
+          <svg
+            viewBox="0 0 300 400"
+            preserveAspectRatio="none"
+            className="absolute inset-x-0 top-[3%] w-full h-[57%] pointer-events-none"
+            style={{ transform: `scale(${pulse})`, transition: 'transform 90ms linear' }}
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id="haloRose" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stopColor="#ffc4b4" stopOpacity="0.95" />
+                <stop offset="0.55" stopColor="#ff8f7a" stopOpacity="0.5" />
+                <stop offset="1" stopColor="#ff8f7a" stopOpacity="0" />
+              </linearGradient>
+              <linearGradient id="haloMint" x1="1" y1="0" x2="0" y2="1">
+                <stop offset="0" stopColor="#a8f6e2" stopOpacity="0.95" />
+                <stop offset="0.55" stopColor="#6fe8c8" stopOpacity="0.45" />
+                <stop offset="1" stopColor="#6fe8c8" stopOpacity="0" />
+              </linearGradient>
+              <filter id="haloGlow" x="-40%" y="-40%" width="180%" height="180%">
+                <feGaussianBlur stdDeviation="4.5" />
+              </filter>
+            </defs>
+            <g fill="none" strokeLinecap="round">
+              {/* soft glow pass behind the fine loops */}
+              <g filter="url(#haloGlow)" opacity={0.3 + ringLevel * 0.55} strokeWidth={2.6 + ringLevel * 3.4}>
+                <ellipse cx="150" cy="196" rx="104" ry="126" stroke="url(#haloRose)" className="sofey-loop-a" style={{ transformOrigin: '150px 196px' }} />
+                <ellipse cx="150" cy="196" rx="112" ry="120" stroke="url(#haloMint)" className="sofey-loop-b" style={{ transformOrigin: '150px 196px' }} />
+              </g>
+              {/* the fine loops themselves */}
+              <ellipse cx="150" cy="196" rx="104" ry="126" stroke="url(#haloRose)" strokeWidth={1.1 + ringLevel * 0.9} opacity={0.9} className="sofey-loop-a" style={{ transformOrigin: '150px 196px' }} />
+              <ellipse cx="150" cy="196" rx="112" ry="120" stroke="url(#haloMint)" strokeWidth={1 + ringLevel * 0.9} opacity={0.85} className="sofey-loop-b" style={{ transformOrigin: '150px 196px' }} />
+              <ellipse cx="150" cy="196" rx="120" ry="132" stroke="url(#haloRose)" strokeWidth={0.8 + ringLevel * 0.5} opacity={0.4 + ringLevel * 0.35} className="sofey-loop-c" style={{ transformOrigin: '150px 196px' }} />
+              <ellipse cx="150" cy="196" rx="96" ry="118" stroke="url(#haloMint)" strokeWidth={0.7 + ringLevel * 0.4} opacity={0.3 + ringLevel * 0.3} className="sofey-loop-d" style={{ transformOrigin: '150px 196px' }} />
+              {/* the small lights that drift with her voice */}
+              <g fill="#fff1e8" opacity={0.2 + ringLevel * 0.65}>
+                <circle cx="56" cy="148" r={1.5 + ringLevel * 1.5} />
+                <circle cx="248" cy="126" r={1.2 + ringLevel * 1.3} />
+                <circle cx="234" cy="270" r={1.4 + ringLevel * 1.4} />
+                <circle cx="70" cy="264" r={1.1 + ringLevel * 1.2} />
+                <circle cx="150" cy="62" r={1.3 + ringLevel * 1.2} />
+              </g>
             </g>
-            {/* the fine loops themselves */}
-            <ellipse cx="150" cy="196" rx="104" ry="126" stroke="url(#haloRose)" strokeWidth={1.1 + ringLevel * 0.9} opacity={0.9} className="sofey-loop-a" style={{ transformOrigin: '150px 196px' }} />
-            <ellipse cx="150" cy="196" rx="112" ry="120" stroke="url(#haloMint)" strokeWidth={1 + ringLevel * 0.9} opacity={0.85} className="sofey-loop-b" style={{ transformOrigin: '150px 196px' }} />
-            <ellipse cx="150" cy="196" rx="120" ry="132" stroke="url(#haloRose)" strokeWidth={0.8 + ringLevel * 0.5} opacity={0.4 + ringLevel * 0.35} className="sofey-loop-c" style={{ transformOrigin: '150px 196px' }} />
-            <ellipse cx="150" cy="196" rx="96" ry="118" stroke="url(#haloMint)" strokeWidth={0.7 + ringLevel * 0.4} opacity={0.3 + ringLevel * 0.3} className="sofey-loop-d" style={{ transformOrigin: '150px 196px' }} />
-            {/* the small lights that drift with her voice */}
-            <g fill="#fff1e8" opacity={0.2 + ringLevel * 0.65}>
-              <circle cx="56" cy="148" r={1.5 + ringLevel * 1.5} />
-              <circle cx="248" cy="126" r={1.2 + ringLevel * 1.3} />
-              <circle cx="234" cy="270" r={1.4 + ringLevel * 1.4} />
-              <circle cx="70" cy="264" r={1.1 + ringLevel * 1.2} />
-              <circle cx="150" cy="62" r={1.3 + ringLevel * 1.2} />
-            </g>
-          </g>
-        </svg>
+          </svg>
+        </div>}
       </div>
       <div className="absolute inset-x-0 bottom-0 h-[48%] pointer-events-none" style={{ background: 'linear-gradient(to top,#0B0A10 35%,rgba(11,10,16,0.0))' }} aria-hidden="true" />
       <style>{`
