@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, Mic, MicOff, PhoneOff, Settings, Volume2, AudioLines, X } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
+import { getLookId } from '../lib/looks';
+
+const originalHaloMask = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="941" height="1672" preserveAspectRatio="none"><path fill="white" fill-rule="evenodd" d="M 0 0 H 100 V 100 H 0 Z M 44 2.4 C 36 2.8 29 5.8 24 9.8 C 18 15 17 20 16.5 25.5 C 16 32 15 37 12.5 43 C 11.8 46 9.2 48.8 7.2 52 C 5.2 56 7 65 6.5 74 C 5.8 82 7.4 90 9 100 H 98 C 95.5 95 94 91 91 86 C 89 78 90.2 69 91.5 62 C 92.7 54 89.3 48 84 45.3 C 80 43.7 77 43 75.2 41.4 C 76.8 36 72 32 72 28 C 72.8 21 70.8 16 66.9 11 C 63.5 6 55.7 2.2 44 2.4 Z"/></svg>')}")`;
 import { listenOnce, stopListening } from '../lib/listenOnce';
 import { speakOnDevice, stopDeviceSpeech } from '../lib/deviceSpeech';
 import { splitForTts } from '../lib/speechText';
@@ -70,10 +73,11 @@ export const OfflineVoiceCall: React.FC<{
   open: boolean;
   name: string;
   avatarSrc: string | null;
+  originalPortrait?: boolean;
   greeting: string;
   onAsk: (text: string) => Promise<string | undefined>;
   onHangUp: (transcript: LiveTranscriptEntry[]) => void;
-}> = ({ open, name, avatarSrc, greeting, onAsk, onHangUp }) => {
+}> = ({ open, name, avatarSrc, originalPortrait, greeting, onAsk, onHangUp }) => {
   const [phase, setPhase] = useState<Phase>('starting');
   const [lastHeard, setLastHeard] = useState('');
   const [lastSaid, setLastSaid] = useState('');
@@ -440,18 +444,21 @@ export const OfflineVoiceCall: React.FC<{
         <div className={`absolute inset-x-0 top-0 bottom-0 overflow-hidden ${phase === 'speaking' ? 'clara-speaking' : ''}`} style={{ WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)' }}>
           <AvatarPortrait src={avatarSrc} name={name} sizeClass="w-full h-full" roundedClass="rounded-none" />
         </div>
-        <svg viewBox="0 0 300 400" preserveAspectRatio="none" className={`absolute left-[9%] top-[14%] w-[82%] h-[44%] ${phase === 'speaking' || phase === 'listening' ? 'sofey-halo-live' : ''}`}>
-          <defs>
-            <linearGradient id="offHaloG" x1="0" x2="1" y1="0" y2="1">
-              <stop offset="0" stopColor={ringA} />
-              <stop offset="1" stopColor={ringB} />
-            </linearGradient>
-          </defs>
-          <g fill="none" strokeLinecap="round">
-            <ellipse cx="150" cy="200" rx="140" ry="190" stroke="url(#offHaloG)" strokeWidth="1.6" opacity="0.85" className="sofey-halo-a" vectorEffect="non-scaling-stroke" />
-            <ellipse cx="150" cy="200" rx="146" ry="180" stroke="url(#offHaloG)" strokeWidth="1.2" opacity="0.6" className="sofey-halo-b" vectorEffect="non-scaling-stroke" />
-          </g>
-        </svg>
+        {/* Use the same photo silhouette as the live call. */}
+        {originalPortrait && getLookId() === 'photo' && <div className="absolute inset-0 pointer-events-none" style={{ WebkitMask: `${originalHaloMask} center / cover no-repeat`, mask: `${originalHaloMask} center / cover no-repeat` }}>
+          <svg viewBox="0 0 300 400" preserveAspectRatio="none" className={`absolute left-[2%] top-[5%] w-[96%] h-[57%] ${phase === 'speaking' || phase === 'listening' ? 'sofey-halo-live' : ''}`}>
+            <defs>
+              <linearGradient id="offHaloG" x1="0" x2="1" y1="0" y2="1">
+                <stop offset="0" stopColor={ringA} />
+                <stop offset="1" stopColor={ringB} />
+              </linearGradient>
+            </defs>
+            <g fill="none" strokeLinecap="round">
+              <ellipse cx="150" cy="200" rx="140" ry="190" stroke="url(#offHaloG)" strokeWidth="1.6" opacity="0.85" className="sofey-halo-a" vectorEffect="non-scaling-stroke" />
+              <ellipse cx="150" cy="200" rx="146" ry="180" stroke="url(#offHaloG)" strokeWidth="1.2" opacity="0.6" className="sofey-halo-b" vectorEffect="non-scaling-stroke" />
+            </g>
+          </svg>
+        </div>}
       </div>
       <div className="absolute inset-x-0 bottom-0 h-[48%] pointer-events-none" style={{ background: 'linear-gradient(to top,#0B0A10 35%,rgba(11,10,16,0))' }} aria-hidden="true" />
       <style>{`
