@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useOnlineState } from '../lib/connectivity';
+import { hasInternet, useOnlineState } from '../lib/connectivity';
 import { CheckCircle2, Cpu, Download, Loader2, Trash2, X } from 'lucide-react';
 import {
   assessImportedModel,
@@ -221,7 +221,7 @@ export const EngineSheet: React.FC<EngineSheetProps> = ({
                   <li key={m.id}>
                     <button
                       type="button"
-                      disabled={!!busy || (!isHave && !online)}
+                      disabled={!!busy || (!isHave && !hasInternet())}
                       onClick={() => (isLoaded ? unloadBrain() : void get(m.id))}
                       className={`w-full text-left rounded-xl border p-3.5 transition-colors ${
                         isLoaded
@@ -386,18 +386,20 @@ export const EngineSheet: React.FC<EngineSheetProps> = ({
                   {busy === 'native-import' ? 'Copying model into private storage…' : 'Import a GGUF with the Android file picker'}
                 </button>
               )}
-              <label className="min-h-[40px] w-full text-sm font-medium text-indigo-600 dark:text-indigo-400 underline underline-offset-4 cursor-pointer flex items-center justify-center">
-                {busy === 'local' ? `Loading ${Math.round(progress * 100)}%` : 'Import your own GGUF file'}
-                <input
-                  type="file"
-                  accept=".gguf,application/octet-stream"
-                  className="sr-only"
-                  onChange={(e) => {
-                    void chooseLocalModel(e.target.files?.[0]);
-                    e.currentTarget.value = '';
-                  }}
-                />
-              </label>
+              {!nativeModelFilesAvailable() && (
+                <label className="min-h-[40px] w-full text-sm font-medium text-indigo-600 dark:text-indigo-400 underline underline-offset-4 cursor-pointer flex items-center justify-center">
+                  {busy === 'local' ? `Loading ${Math.round(progress * 100)}%` : 'Import your own GGUF file'}
+                  <input
+                    type="file"
+                    accept=".gguf,application/octet-stream"
+                    className="sr-only"
+                    onChange={(e) => {
+                      void chooseLocalModel(e.target.files?.[0]);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+              )}
               <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 text-center">
                 Imported files stay in this device's private storage and are never uploaded.
               </p>
