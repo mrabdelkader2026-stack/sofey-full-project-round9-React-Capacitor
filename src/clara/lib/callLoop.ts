@@ -164,7 +164,13 @@ export interface CallLoopDeps {
   /** Existing stopListening(). */
   stopListening: () => void;
   /** Existing onAsk(): text -> reply. On-device: offlineReply() / GGUF brainReply(). */
-  ask: (text: string) => Promise<string>;
+  ask: (text: string, opts?: { onFirstSpoken?: () => void }) => Promise<string>;
+  /**
+   * How many characters of the current reply the caller already spoke while the
+   * model was still generating (sentence streaming). The loop speaks only the
+   * remainder, so nothing is said twice.
+   */
+  spokenSoFar?: () => number;
   /** Existing speakOnDevice(chunk). Resolves when that chunk finished playing. */
   speak: (chunk: string) => Promise<void>;
   /** Existing stopDeviceSpeech(). Bumps the speaking token so the await returns. */
@@ -396,7 +402,11 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
     let attempt = 0;
     for (;;) {
       try {
-        const reply = await deps.ask(text);
+        const reply = await deps.ask(text, {
+          // The first streamed sentence flips the machine to `speaking` honestly,
+          // instead of showing `thinking` while audio is already playing.
+          onFirstSpoken: () => { if (!stopped && !interrupted) send({ type: 'speak-started' }); },
+        });
         if (stopped) return { kind: 'stop' };
         const clean = (reply ?? '').trim();
         if (!clean) throw new Error('empty reply');
@@ -473,7 +483,7 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
    * listen while TTS plays, the probe reports unavailable and tap-to-interrupt
    * is unaffected: the loop never waits on it and never hangs.
    */
-  const speakTurn = async (reply: string): Promise<'done' | 'interrupted' | 'stop'> => {
+  const speakTurn = async (reply: string, spokenChars = 0): Promise<'done' | 'interrupted' | 'stop'> => {
     if (stopped) return 'stop';
 
     if (deps.isMuted()) {
@@ -483,7 +493,9 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
       return 'done';
     }
 
-    const parts = deps.split(reply, cfg.maxChunk).filter((p) => p.trim().length > 0);
+    // Skip whatever was already spoken during generation (sentence streaming).
+    const remaining = spokenChars > 0 ? reply.slice(Math.min(spokenChars, reply.length)).replace(/^\s+/, '') : reply;
+    const parts = deps.split(remaining, cfg.maxChunk).filter((p) => p.trim().length > 0);
     if (parts.length === 0) {
       send({ type: 'speak-finished' });
       return 'done';
@@ -640,7 +652,7 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
         continue;
       }
 
-      const spoke = await speakTurn(thought.text);
+      const spoke = await speakTurn(thought.text, deps.spokenSoFar?.() ?? 0);
       if (spoke === 'stop') break;
       // 'done' and 'interrupted' both loop back to listening.
     }
