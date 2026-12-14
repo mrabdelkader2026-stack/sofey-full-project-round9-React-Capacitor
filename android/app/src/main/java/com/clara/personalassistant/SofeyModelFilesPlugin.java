@@ -65,7 +65,7 @@ public class SofeyModelFilesPlugin extends Plugin {
             }
         } catch (Exception ignored) { }
         if (!name.toLowerCase().endsWith(".gguf") || name.toLowerCase().contains("mmproj") || name.toLowerCase().contains("projector")) {
-            call.reject("Choose a standalone GGUF chat model, not a projector file.");
+            call.reject("Choose a standalone GGUF chat model, not a vision projector file. A projector (mmproj) only works next to its main model.");
             return;
         }
         File directory = new File(getContext().getFilesDir(), "sofey-models");
@@ -79,13 +79,28 @@ public class SofeyModelFilesPlugin extends Plugin {
             int count;
             while ((count = input.read(buffer)) != -1) { output.write(buffer, 0, count); copied += count; }
             output.flush();
-            if (copied < 1024 * 1024) throw new IllegalStateException("The selected file is too small to be a GGUF model.");
+            if (copied < 1024 * 1024) throw new IllegalStateException("This file is only " + Math.max(1, copied / 1024) + " KB. A GGUF chat model is at least a few hundred MB, so this is probably not a model file.");
+            String arch;
             try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(destination, "r")) {
                 byte[] magic = new byte[4]; file.readFully(magic);
-                if (magic[0] != 'G' || magic[1] != 'G' || magic[2] != 'U' || magic[3] != 'F') throw new IllegalStateException("The selected file does not have a valid GGUF header.");
+                if (magic[0] != 'G' || magic[1] != 'G' || magic[2] != 'U' || magic[3] != 'F') {
+                    throw new IllegalStateException("This file is not a GGUF model: it does not start with the GGUF header. Choose a .gguf chat model.");
+                }
+                // Name the model type from its own metadata instead of calling an
+                // unloadable file broken. Null when the header cannot be read.
+                arch = readGgufArchitecture(file);
+            }
+            if (arch != null && (arch.equals("qwen35") || arch.equals("qwen3_5") || arch.equals("qwen3next"))) {
+                // Refuse at import time: copying several GB of a model this engine
+                // cannot load only fills the phone with a file that will never run.
+                //noinspection ResultOfMethodCallIgnored
+                destination.delete();
+                call.reject("This is a " + arch + " model. Sofey's bundled llama.cpp engine cannot load that architecture yet. Import a Gemma 3, Llama 3.x or Qwen2.5 model instead. Nothing was copied.");
+                return;
             }
             JSObject response = new JSObject();
             response.put("name", name); response.put("path", destination.getAbsolutePath()); response.put("size", copied);
+            if (arch != null) response.put("arch", arch);
             call.resolve(response);
         } catch (Exception error) {
             // A failed or incomplete copy must never be offered to the inference engine.
@@ -258,6 +273,78 @@ public class SofeyModelFilesPlugin extends Plugin {
             call.resolve(result);
         } catch (Exception error) {
             call.reject("Could not read the model file: " + error.getMessage(), error);
+        }
+    }
+
+    /**
+     * Reads general.architecture out of the GGUF metadata: the model's own
+     * declaration of its type ("qwen2", "gemma3", "llama", "qwen35", ...).
+     * Returns null when the header cannot be read, which callers treat as
+     * unknown and let the engine try.
+     */
+    private String readGgufArchitecture(java.io.RandomAccessFile file) {
+        try {
+            file.seek(4); // past the GGUF magic
+            int version = Integer.reverseBytes(file.readInt());
+            if (version < 2 || version > 3) return null;
+            readLongLE(file); // tensor count
+            long kvCount = readLongLE(file);
+            if (kvCount <= 0 || kvCount > 100000) return null;
+            for (long i = 0; i < Math.min(kvCount, 64); i += 1) {
+                String key = readGgufString(file);
+                if (key == null) return null;
+                int type = Integer.reverseBytes(file.readInt());
+                if (type == 8) { // STRING
+                    String value = readGgufString(file);
+                    if ("general.architecture".equals(key)) return value;
+                } else if (!skipGgufValue(file, type)) {
+                    return null;
+                }
+            }
+        } catch (Exception ignored) {
+            // Not fatal: an unknown architecture is better than refusing the file.
+        }
+        return null;
+    }
+
+    private long readLongLE(java.io.RandomAccessFile file) throws java.io.IOException {
+        long low = Integer.toUnsignedLong(Integer.reverseBytes(file.readInt()));
+        long high = Integer.toUnsignedLong(Integer.reverseBytes(file.readInt()));
+        return low | (high << 32);
+    }
+
+    private String readGgufString(java.io.RandomAccessFile file) throws java.io.IOException {
+        long length = readLongLE(file);
+        if (length < 0 || length > 65536) return null;
+        byte[] bytes = new byte[(int) length];
+        file.readFully(bytes);
+        return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** Skips one metadata value. False when it cannot be skipped safely. */
+    private boolean skipGgufValue(java.io.RandomAccessFile file, int type) throws java.io.IOException {
+        switch (type) {
+            case 0: case 1: case 7: file.skipBytes(1); return true;
+            case 2: case 3: file.skipBytes(2); return true;
+            case 4: case 5: case 6: file.skipBytes(4); return true;
+            case 10: case 11: case 12: file.skipBytes(8); return true;
+            case 8: {
+                long length = readLongLE(file);
+                if (length < 0) return false;
+                file.seek(file.getFilePointer() + length);
+                return true;
+            }
+            case 9: {
+                int itemType = Integer.reverseBytes(file.readInt());
+                long count = readLongLE(file);
+                if (count < 0 || count > 1000000) return false;
+                for (long i = 0; i < count; i += 1) {
+                    if (!skipGgufValue(file, itemType)) return false;
+                }
+                return true;
+            }
+            default:
+                return false;
         }
     }
 }
