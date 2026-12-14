@@ -7,7 +7,7 @@
 import { Wllama, ModelManager } from '@wllama/wllama';
 import { cpuThreadsPref } from './cpuThreads';
 import wasmUrl from '@wllama/wllama/esm/wasm/wllama.wasm?url';
-import { deleteNativeModelFile, downloadNativeModel, nativeModelFilesAvailable, onNativeModelProgress, pickNativeModelFile } from './nativeModelFiles';
+import { deleteNativeModelFile, downloadNativeModel, nativeModelFilesAvailable, nativeModelStatus, onNativeModelProgress, pickNativeModelFile } from './nativeModelFiles';
 
 export interface BrainModel {
   id: string;
@@ -147,10 +147,13 @@ export async function importNativeBrainFile(): Promise<ImportedBrainModel> {
   const selected = await pickNativeModelFile();
   const id = `native:${selected.path}`;
   const importedAt = Date.now();
-  const record = { id, name: selected.name, size: selected.size, importedAt, nativePath: selected.path };
+  // The Android picker reads general.architecture out of the GGUF header, so the
+  // library can name the model type instead of calling an unloadable file broken.
+  const arch = (selected as { arch?: string }).arch || null;
+  const record = { id, name: selected.name, size: selected.size, importedAt, nativePath: selected.path, arch };
   await localDbRequest<IDBValidKey>('readwrite', (store) => store.put(record));
   emit();
-  return { id, name: selected.name, size: selected.size, importedAt, nativePath: selected.path };
+  return { id, name: selected.name, size: selected.size, importedAt, nativePath: selected.path, arch };
 }
 
 export function loadBrainPrefs(): Saved {
@@ -188,13 +191,51 @@ function instance() {
 
 /** Ids of models already stored on this device. */
 export async function downloadedModels(): Promise<string[]> {
+  const found = new Set<string>();
   try {
     const mm = new ModelManager();
     const models = await mm.getModels();
-    return BRAIN_MODELS.filter((b) => models.some((m) => m.url === b.url)).map((b) => b.id);
+    BRAIN_MODELS.filter((b) => models.some((m) => m.url === b.url)).forEach((b) => found.add(b.id));
   } catch {
-    return [];
+    // The WebAssembly cache is unreadable or empty; the native registry below
+    // is a separate store and still counts.
   }
+  // A tier downloaded with the native engine lives in app-private storage, not
+  // in the WebAssembly cache. Without this the card offered "Download" for a
+  // file that was already on the phone. Entries whose file is gone (wiped
+  // install, failed copy, deleted file) are pruned so the card cannot offer
+  // "Use" for something that is not there.
+  const paths = loadNativePaths();
+  for (const id of Object.keys(paths)) {
+    if (!BRAIN_MODELS.some((b) => b.id === id)) continue;
+    const path = paths[id] as string;
+    const status = await nativeModelStatus(path);
+    if (status === null) {
+      // No native status API on this platform: trust the registry.
+      found.add(id);
+      continue;
+    }
+    if (status.exists && status.gguf) found.add(id);
+    else forgetNativePath(id);
+  }
+  return [...found];
+}
+
+/** True when any on-device model file is on this phone, loaded or not. */
+export async function hasLocalModelInstalled(): Promise<boolean> {
+  if (brainReady()) return true;
+  try {
+    if (Object.keys(loadNativePaths()).length > 0) return true;
+  } catch {
+    // ignore
+  }
+  try {
+    const imported = await importedBrainModels();
+    if (imported.length > 0) return true;
+  } catch {
+    // ignore
+  }
+  return (await downloadedModels()).length > 0;
 }
 
 /* ------------------------------------------------------------------ *
@@ -278,8 +319,32 @@ async function loadNativeFromPath(path: string, onProgress?: (fraction: number) 
   }, (fraction: number) => onProgress?.(fraction > 1 ? fraction / 100 : fraction));
 }
 
+/** One download per model at a time, shared by every caller that asks for it. */
+const downloadsInFlight = new Map<string, Promise<string>>();
+
+/** How long a native download may go without a single progress byte before we stop waiting. */
+const DOWNLOAD_STALL_MS = 120000;
+
 /** Downloads a catalog tier natively (resuming if needed) and returns its path. */
 async function ensureCatalogModelNative(model: BrainModel, onProgress?: (fraction: number) => void) {
+  const running = downloadsInFlight.get(model.id);
+  if (running) {
+    // A second tap joins the download already running instead of starting a
+    // parallel copy of the same file.
+    const path = await running;
+    onProgress?.(1);
+    return path;
+  }
+  const task = downloadCatalogModelNative(model, onProgress);
+  downloadsInFlight.set(model.id, task);
+  try {
+    return await task;
+  } finally {
+    downloadsInFlight.delete(model.id);
+  }
+}
+
+async function downloadCatalogModelNative(model: BrainModel, onProgress?: (fraction: number) => void) {
   const fileName = catalogFileName(model.id);
   const known = loadNativePaths()[model.id];
   if (known) {
@@ -293,19 +358,32 @@ async function ensureCatalogModelNative(model: BrainModel, onProgress?: (fractio
   })();
   // The plugin reports bytes as it goes. Without this listener the card sits at
   // 0% for the whole file, which reads as a stalled download.
+  let lastProgressAt = Date.now();
   const handle = await onNativeModelProgress(({ received, total }) => {
+    lastProgressAt = Date.now();
     if (total > 0) onProgress?.(Math.min(1, received / total));
   });
+  // The button used to sit on "Loading" forever when the native download stopped
+  // reporting. Give up on a download that has made no progress for two minutes,
+  // keeping the .part file so tapping Use again resumes it.
+  let watchdog: ReturnType<typeof setInterval> | undefined;
+  const stalled = new Promise<never>((_, reject) => {
+    watchdog = setInterval(() => {
+      if (Date.now() - lastProgressAt > DOWNLOAD_STALL_MS) {
+        reject(new Error('The download stopped responding. Your partial file is kept: tap Use again to resume it, or check the connection.'));
+      }
+    }, 5000);
+  });
   try {
-    const result = await downloadNativeModel({
-      url: model.url,
-      fileName,
-      ...(bytes ? { bytes } : {}),
-    });
+    const result = await Promise.race([
+      downloadNativeModel({ url: model.url, fileName, ...(bytes ? { bytes } : {}) }),
+      stalled,
+    ]);
     saveNativePath(model.id, result.path);
     onProgress?.(1);
     return result.path;
   } finally {
+    if (watchdog) clearInterval(watchdog);
     await handle?.remove();
   }
 }
@@ -320,10 +398,17 @@ async function ensureCatalogModelNative(model: BrainModel, onProgress?: (fractio
  */
 const NATIVE_UNSUPPORTED_ARCHS = new Set(['qwen35', 'qwen3_5', 'qwen3next']);
 
+/** True when the bundled engine can load this architecture (unknown counts as "try it"). */
+export function brainArchSupported(arch: string | null | undefined): boolean {
+  return !arch || !NATIVE_UNSUPPORTED_ARCHS.has(arch);
+}
+
 /** A plain refusal when the arch is one we know the native engine cannot load. */
 function nativeArchRefusal(arch: string | null | undefined): string | null {
   if (!arch || !NATIVE_UNSUPPORTED_ARCHS.has(arch)) return null;
-  return `This engine cannot load "${arch}" models. Sofey's bundled llama.cpp build does not support that architecture yet. Import a Gemma 3, Llama 3.x or Qwen2.5 model instead.`;
+  const tier = BRAIN_MODELS.find((m) => m.arch === arch)?.label;
+  const which = tier ? `The ${tier} tier runs a ${arch} model, and ` : `This is a ${arch} model, and `;
+  return `${which}Sofey's bundled llama.cpp engine cannot load that architecture yet. Use Light or Balanced, or import a Gemma 3, Llama 3.x or Qwen2.5 model. Nothing was downloaded.`;
 }
 
 export async function loadBrain(id: string, onProgress?: (fraction: number) => void) {
