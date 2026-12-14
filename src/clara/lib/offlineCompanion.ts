@@ -138,6 +138,13 @@ interface OfflineContext {
   partner: PartnerSettings;
   tasks: TaskItem[];
   memory: ConversationMemory;
+  /**
+   * What the on-device model situation is right now, so the fallback never tells
+   * him to download a model that is already on the phone.
+   * ready = answering from the model, installed = file present but not loaded,
+   * none = nothing downloaded yet.
+   */
+  brain?: 'ready' | 'installed' | 'none';
 }
 
 export function offlineReply(message: string, ctx: OfflineContext): OfflineReply {
@@ -233,9 +240,14 @@ export function offlineReply(message: string, ctx: OfflineContext): OfflineReply
     };
   }
   const fact = ctx.memory.facts.length ? pick(ctx.memory.facts, seed) : '';
+  const brainLine =
+    ctx.brain === 'installed'
+      ? `I am offline right now${n}, and my on-device model did not start for that message. The file is already on this phone: open the Her tab, then the engine card, and tap Use on the model you have. Nothing needs downloading again.`
+      : ctx.brain === 'ready'
+        ? `I am offline right now${n}, so my answers are simpler.`
+        : `I am offline right now${n}, so my answers are simpler. For full offline conversation, download my on-device AI in the Her tab.`;
   return {
-    text:
-      `I am offline right now${n}, so my answers are simpler. For full offline conversation, download my on-device AI in the Her tab. I saved your message for later too.` +
+    text: `${brainLine} I saved your message for later too.` +
       (fact && ctx.girlfriend ? ` By the way, I have not forgotten: ${fact}.` : ''),
     actions: [],
     queue: true,
