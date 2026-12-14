@@ -15,16 +15,23 @@ export interface BrainModel {
   sizeLabel: string;
   url: string;
   note: string;
+  /** GGUF architecture the file declares; used to refuse models the bundled engine cannot load. */
+  arch?: string;
   legacy?: boolean;
 }
 
 export const BRAIN_MODELS: BrainModel[] = [
   {
-    id: 'qwen35-0.8b',
+    // Light used to be Qwen3.5-0.8B. The llama.cpp build bundled in llama-cpp-pro
+    // 0.2.4 has no qwen35 support, so that tier could download and then never
+    // load. Qwen2.5-0.5B is the closest match in size (491 MB against 507 MB),
+    // the same download and the fastest generation, and qwen2 is in that build.
+    id: 'qwen-0.5b',
     label: 'Light',
-    sizeLabel: '507 MB',
-    url: 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf',
-    note: 'Recommended starting point for phones with 6 GB RAM. Chat, quick answers and short rewrites; supports many languages, including Arabic.',
+    sizeLabel: '491 MB',
+    url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
+    note: 'Smallest and fastest tier. Chat, quick answers and short rewrites; supports many languages, including Arabic.',
+    arch: 'qwen2',
   },
   {
     id: 'gemma3-1b',
@@ -32,6 +39,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     sizeLabel: '768 MB',
     url: 'https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf',
     note: 'Warm, natural girlfriend chat and good writing.',
+    arch: 'gemma3',
   },
   {
     id: 'qwen35-2b',
@@ -39,22 +47,16 @@ export const BRAIN_MODELS: BrainModel[] = [
     sizeLabel: '1.2 GB',
     url: 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf',
     note: 'More capable for work tasks, but may cause memory pressure on a 6 GB phone. Test only after the Light model.',
+    arch: 'qwen35',
   },
   // Older models: still usable if you already downloaded them.
-  {
-    id: 'qwen-0.5b',
-    label: 'Light (old)',
-    sizeLabel: '491 MB',
-    url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
-    note: 'Previous light model.',
-    legacy: true,
-  },
   {
     id: 'llama-1b',
     label: 'Balanced (old)',
     sizeLabel: '808 MB',
     url: 'https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf',
     note: 'Previous balanced model.',
+    arch: 'llama',
     legacy: true,
   },
   {
@@ -63,6 +65,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     sizeLabel: '1.1 GB',
     url: 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf',
     note: 'Previous best model.',
+    arch: 'qwen2',
     legacy: true,
   },
 ];
@@ -70,7 +73,7 @@ export const BRAIN_MODELS: BrainModel[] = [
 const KEY = 'clara_brain_v1';
 type Saved = { modelId: string | null; autoLoad: boolean };
 
-export interface ImportedBrainModel { id: string; name: string; size: number; importedAt: number; nativePath?: string }
+export interface ImportedBrainModel { id: string; name: string; size: number; importedAt: number; nativePath?: string; arch?: string | null }
 const LOCAL_DB = 'sofey_local_gguf_v1';
 const LOCAL_STORE = 'models';
 
@@ -100,7 +103,7 @@ export function assessImportedModel(modelBytes: number) {
 function assertWasmLoadIsSafe(modelBytes: number) {
   const assessment = assessImportedModel(modelBytes);
   if (assessment.isAndroid && !assessment.wasmLoadRecommended) {
-    throw new Error('This GGUF has been saved in Sofey’s local library, but it is too large for a safe WebAssembly load on this 6 GB Android phone. The native llama.cpp Android backend is required to attempt this model. Choose a smaller model for now; your imported file has not been deleted.');
+    throw new Error('This GGUF is too large to load in the browser engine on this phone. Import it again with the Android file picker so it runs on the native llama.cpp engine; your imported file has not been deleted.');
   }
 }
 
@@ -132,7 +135,7 @@ async function localDbRequest<T>(mode: IDBTransactionMode, action: (store: IDBOb
 }
 export async function importedBrainModels(): Promise<ImportedBrainModel[]> {
   const rows = await localDbRequest<any[]>('readonly', (store) => store.getAll());
-  return (rows || []).map(({ id, name, size, importedAt, nativePath }) => ({ id, name, size, importedAt, nativePath }));
+  return (rows || []).map(({ id, name, size, importedAt, nativePath, arch }) => ({ id, name, size, importedAt, nativePath, arch }));
 }
 async function getImportedBrain(id: string): Promise<any | undefined> {
   return localDbRequest<any>('readonly', (store) => store.get(id));
@@ -307,6 +310,22 @@ async function ensureCatalogModelNative(model: BrainModel, onProgress?: (fractio
   }
 }
 
+/** Architectures the bundled llama.cpp build cannot load.
+ *
+ * Measured, not guessed: the arm64 library shipped inside llama-cpp-pro 0.2.4
+ * contains qwen2, qwen3, qwen3moe, gemma3, gemma3n, glm4, hunyuan, ernie4,
+ * exaone4, lfm2, nemotron, llama4, deepseek2, gpt-oss, smollm3 and granite, and
+ * no qwen35 at all. A Qwen3.5 file therefore fails inside llama.cpp with
+ * "unknown model architecture", which the plugin then reports as a corrupt file.
+ */
+const NATIVE_UNSUPPORTED_ARCHS = new Set(['qwen35', 'qwen3_5', 'qwen3next']);
+
+/** A plain refusal when the arch is one we know the native engine cannot load. */
+function nativeArchRefusal(arch: string | null | undefined): string | null {
+  if (!arch || !NATIVE_UNSUPPORTED_ARCHS.has(arch)) return null;
+  return `This engine cannot load "${arch}" models. Sofey's bundled llama.cpp build does not support that architecture yet. Import a Gemma 3, Llama 3.x or Qwen2.5 model instead.`;
+}
+
 export async function loadBrain(id: string, onProgress?: (fraction: number) => void) {
   const model = BRAIN_MODELS.find((m) => m.id === id);
   if (!model) throw new Error('Unknown model');
@@ -329,6 +348,8 @@ export async function loadBrain(id: string, onProgress?: (fraction: number) => v
     }
     // Native first: same GGUF, llama.cpp instead of WebAssembly.
     if (nativeModelFilesAvailable()) {
+      const refusal = nativeArchRefusal(model.arch);
+      if (refusal) throw new Error(refusal);
       try {
         const path = await ensureCatalogModelNative(model, onProgress);
         nativeLlamaContext = await loadNativeFromPath(path, onProgress);
@@ -402,16 +423,15 @@ export async function loadBrainFile(file: File, onProgress?: (fraction: number) 
     wllama = null;
     const fresh = instance();
     loadedId = null;
-    const objectUrl = URL.createObjectURL(file);
     try {
-      await fresh.loadModelFromUrl(objectUrl, { n_ctx: runtimeContext(file.size), useCache: false, progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0) });
+      // wllama 4 refuses object URLs (it requires a path ending in .gguf), so the
+      // Blob goes in directly.
+      await fresh.loadModel([file], { n_ctx: runtimeContext(file.size), progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0) });
       loadedId = id;
       saveBrainPrefs({ ...loadBrainPrefs(), modelId: id, autoLoad: true });
-      (window as any).__claraLocalModelUrl = objectUrl;
     } catch (error) {
       await fresh.exit().catch(() => undefined);
       loadedId = null;
-      URL.revokeObjectURL(objectUrl);
       throw error;
     }
   })();
@@ -423,6 +443,8 @@ export async function loadImportedBrain(id: string, onProgress?: (fraction: numb
   const record = await getImportedBrain(id);
   if (record?.nativePath) {
     if (!nativeModelFilesAvailable()) throw new Error('This model was imported into Android private storage. Open Sofey on Android to run it with the native llama.cpp engine.');
+    const refusal = nativeArchRefusal(record.arch);
+    if (refusal) throw new Error(refusal);
     const assessment = assessImportedModel(record.size);
     // No artificial GGUF size limit: attempt native loading and let llama.cpp/
     // Android report genuine device, memory, or file errors to the user.
@@ -454,6 +476,10 @@ export async function loadImportedBrain(id: string, onProgress?: (fraction: numb
         if (nativeLlamaContext?.release) await nativeLlamaContext.release().catch(() => undefined);
         nativeLlamaContext = null;
         loadedId = null;
+        const text = error instanceof Error ? error.message : String(error);
+        if (/corrupted or incompatible/i.test(text)) {
+          throw new Error(nativeArchRefusal(record.arch) || `This engine cannot load ${record.arch ? '"' + record.arch + '" models' : 'this model'}. llama.cpp rejected the file and its architecture is the usual reason, so the file is not necessarily corrupt.`);
+        }
         throw error;
       }
       engine = 'native';
@@ -476,13 +502,11 @@ export async function loadImportedBrain(id: string, onProgress?: (fraction: numb
     wllama = null;
     const fresh = instance();
     loadedId = null;
-    const objectUrl = URL.createObjectURL(file);
     try {
-      await fresh.loadModelFromUrl(objectUrl, { n_ctx: runtimeContext(record.size), useCache: false, progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0) });
+      await fresh.loadModel([file], { n_ctx: runtimeContext(record.size), progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0) });
       loadedId = id;
-      (window as any).__claraLocalModelUrl = objectUrl;
       saveBrainPrefs({ ...loadBrainPrefs(), modelId: id, autoLoad: true });
-    } catch (error) { await fresh.exit().catch(() => undefined); loadedId = null; URL.revokeObjectURL(objectUrl); throw error; }
+    } catch (error) { await fresh.exit().catch(() => undefined); loadedId = null; throw error; }
   })();
   try { await loading; } finally { loading = null; emit(); }
 }
