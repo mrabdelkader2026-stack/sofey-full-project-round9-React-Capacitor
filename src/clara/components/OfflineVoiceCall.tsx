@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Mic, MicOff, PhoneOff, Settings, Volume2, AudioLines, X } from 'lucide-react';
+import { Captions, ChevronLeft, Mic, MicOff, PhoneOff, Settings, Volume2, AudioLines, X } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
 import { getLookId } from '../lib/looks';
 
@@ -96,6 +96,7 @@ export const OfflineVoiceCall: React.FC<{
   const [lastSaid, setLastSaid] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
+  const [showCaptions, setShowCaptions] = useState(true);
   const [callLanguage, setCallLanguage] = useState(() => {
     try { return localStorage.getItem('clara_call_language') || (navigator.language || 'en-US'); } catch { return navigator.language || 'en-US'; }
   });
@@ -575,6 +576,20 @@ export const OfflineVoiceCall: React.FC<{
           </div>
         )}
         {!paused && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              aria-pressed={showCaptions}
+              aria-label={showCaptions ? 'Hide captions' : 'Show captions'}
+              onClick={() => setShowCaptions((v) => !v)}
+              className={`inline-flex items-center gap-1.5 min-h-[36px] rounded-full border px-3 py-1.5 text-[11px] font-semibold active:scale-95 transition ${showCaptions ? 'bg-white/20 border-white/20 text-white' : 'bg-black/30 border-white/10 text-slate-400'}`}
+            >
+              <Captions className="w-4 h-4" />
+              <span>Captions</span>
+            </button>
+          </div>
+        )}
+        {!paused && showCaptions && (
           <div className="rounded-[24px] bg-white/10 border border-white/10 backdrop-blur-md px-4 py-3">
             <div className="overflow-hidden space-y-1.5" style={{ maxHeight: 112, WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 18px)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 18px)' }}>
               {capText ? (
