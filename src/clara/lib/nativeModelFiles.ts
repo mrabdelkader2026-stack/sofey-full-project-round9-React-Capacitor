@@ -107,4 +107,4 @@ export async function onNativeModelProgress(
   } catch {
     return null;
   }
-  }
+}

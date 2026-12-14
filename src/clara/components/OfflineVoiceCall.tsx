@@ -17,6 +17,8 @@ import {
   nowMs,
   recordBargeLatency,
   recordFirstAudio,
+  recordFirstToken,
+  recordThroughput,
   saveTimingReport,
   setTimingEnabled,
   timingEnabled,
@@ -76,8 +78,19 @@ export const OfflineVoiceCall: React.FC<{
   originalPortrait?: boolean;
   greeting: string;
   onAsk: (text: string) => Promise<string | undefined>;
+  /**
+   * Optional streaming variant of onAsk. When provided, the brain hands over
+   * sentences as it generates them and they are spoken immediately, so she
+   * starts talking on the first sentence instead of waiting for the whole reply.
+   * Kept separate from onAsk so a caller (and every existing test) that does not
+   * stream behaves exactly as before.
+   */
+  onAskStream?: (
+    text: string,
+    opts: { onSentence: (sentence: string) => void; onToken?: () => void },
+  ) => Promise<string | undefined>;
   onHangUp: (transcript: LiveTranscriptEntry[]) => void;
-}> = ({ open, name, avatarSrc, originalPortrait, greeting, onAsk, onHangUp }) => {
+}> = ({ open, name, avatarSrc, originalPortrait, greeting, onAsk, onAskStream, onHangUp }) => {
   const [phase, setPhase] = useState<Phase>('starting');
   const [lastHeard, setLastHeard] = useState('');
   const [lastSaid, setLastSaid] = useState('');
@@ -93,6 +106,11 @@ export const OfflineVoiceCall: React.FC<{
   const languageRef = useRef(callLanguage);
   languageRef.current = callLanguage;
   const askRef = useRef(onAsk);
+  const askStreamRef = useRef(onAskStream);
+  askStreamRef.current = onAskStream;
+  // Characters of the current reply already spoken while the model was still
+  // generating. The loop speaks only the remainder, so nothing is said twice.
+  const spokenRef = useRef(0);
   askRef.current = onAsk;
   const hangUpRef = useRef(onHangUp);
   hangUpRef.current = onHangUp;
@@ -300,13 +318,53 @@ export const OfflineVoiceCall: React.FC<{
         onSilence: (consecutive) => {
           if (consecutive % 3 === 0) nudgePending = true;
         },
-        ask: async (text) => {
+        ask: async (text, opts) => {
+          const streaming = askStreamRef.current;
+          if (!streaming) {
+            spokenRef.current = 0;
+            try {
+              return (await askRef.current(text)) || FALLBACK;
+            } catch {
+              return FALLBACK;
+            }
+          }
+          spokenRef.current = 0;
+          let queue: Promise<void> = Promise.resolve();
+          let spokeAnything = false;
+          // What he can read on the phone: first token, first audio, tokens/second.
+          const askedAt = nowMs();
+          let tokenCount = 0;
+          let firstTokenAt: number | null = null;
           try {
-            return (await askRef.current(text)) || FALLBACK;
+            const reply = await streaming(text, {
+              onToken: () => {
+                tokenCount += 1;
+                if (firstTokenAt === null) {
+                  firstTokenAt = nowMs();
+                  recordFirstToken(askedAt, firstTokenAt);
+                }
+              },
+              onSentence: (sentence) => {
+                const clean = (sentence || '').trim();
+                if (!clean) return;
+                if (!spokeAnything) opts?.onFirstSpoken?.();
+                spokeAnything = true;
+                queue = queue.then(() => speakChunk(clean)).catch(() => undefined);
+              },
+            });
+            recordThroughput(tokenCount, nowMs() - askedAt);
+            // Let the last sentence finish before the loop returns to listening.
+            if (spokeAnything) await queue;
+            const final = reply || FALLBACK;
+            // Everything was already spoken; the loop must not repeat it.
+            spokenRef.current = spokeAnything ? final.length : 0;
+            return final;
           } catch {
+            spokenRef.current = 0;
             return FALLBACK;
           }
         },
+        spokenSoFar: () => spokenRef.current,
         speak: speakChunk,
         stopSpeaking: (reason) => {
           // The barge-in number the handoff asks for: first speech callback ->
@@ -593,3 +651,4 @@ export const OfflineVoiceCall: React.FC<{
     </div>
   );
 };
+

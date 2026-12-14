@@ -88,3 +88,74 @@ export function splitForTts(text: string, max = 900): string[] {
   if (current) chunks.push(current);
   return chunks;
 }
+
+/**
+ * Splits the very first spoken chunk at a comma or conjunction once the clause
+ * is longer than a few words, so she starts talking on the first idea instead
+ * of waiting for a full sentence. The rest of the reply keeps normal sentence
+ * boundaries.
+ */
+export function splitFirstClause(text: string, minWords = 4): { first: string; rest: string } {
+  const clean = String(text || '').trim();
+  if (!clean) return { first: '', rest: '' };
+  const separators = /([,،;؛]|\s+(?:and|but|so|because|then|or|و|بس|لأن|علشان|عشان)\s+)/i;
+  const match = separators.exec(clean);
+  if (match && match.index > 0) {
+    const head = clean.slice(0, match.index).trim();
+    if (head.split(/\s+/).length >= minWords) {
+      return { first: head, rest: clean.slice(match.index + match[0].length).trim() };
+    }
+  }
+  // No usable clause: fall back to the first sentence if it is short enough to start on.
+  const sentence = /^[^.!?؟\n]{1,90}[.!?؟]/.exec(clean);
+  if (sentence) return { first: sentence[0].trim(), rest: clean.slice(sentence[0].length).trim() };
+  return { first: clean, rest: '' };
+}
+
+
+/**
+ * Feeds tokens in and emits complete sentences as they form, plus the tail when
+ * the stream ends. Used by the call so the first sentence is spoken while the
+ * model is still generating the rest.
+ */
+export function createSentenceStream(onSentence: (sentence: string) => void, minChars = 12) {
+  let buffer = '';
+  let emitted = 0;
+  let first = true;
+  const flushTail = () => {
+    const rest = buffer.trim();
+    buffer = '';
+    if (rest.length >= 1) {
+      emitted += rest.length;
+      onSentence(rest);
+    }
+  };
+  return {
+    /** Returns true when at least one sentence was emitted by this chunk. */
+    push(chunk: string): boolean {
+      const before = emitted;
+      buffer += chunk;
+      for (;;) {
+        const boundary = /[.!?؟\n]/.exec(buffer);
+        if (!boundary) break;
+        const cut = boundary.index + 1;
+        const sentence = buffer.slice(0, cut).trim();
+        buffer = buffer.slice(cut);
+        if (sentence.length < minChars && !/[.!?؟]/.test(sentence)) continue;
+        if (first) {
+          first = false;
+          const { first: head, rest } = splitFirstClause(sentence);
+          if (head) { emitted += head.length; onSentence(head); }
+          if (rest) { emitted += rest.length; onSentence(rest); }
+          continue;
+        }
+        if (sentence) { emitted += sentence.length; onSentence(sentence); }
+      }
+      return emitted > before;
+    },
+    /** Ends the stream: speaks whatever is left. */
+    end() { flushTail(); },
+    /** How many characters have been handed to the speaker so far. */
+    spokenChars: () => emitted,
+  };
+}

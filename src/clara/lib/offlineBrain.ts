@@ -7,7 +7,7 @@
 import { Wllama, ModelManager } from '@wllama/wllama';
 import { cpuThreadsPref } from './cpuThreads';
 import wasmUrl from '@wllama/wllama/esm/wasm/wllama.wasm?url';
-import { deleteNativeModelFile, nativeModelFilesAvailable, pickNativeModelFile } from './nativeModelFiles';
+import { deleteNativeModelFile, downloadNativeModel, nativeModelFilesAvailable, pickNativeModelFile } from './nativeModelFiles';
 
 export interface BrainModel {
   id: string;
@@ -194,6 +194,110 @@ export async function downloadedModels(): Promise<string[]> {
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * Catalog models on the native engine
+ *
+ * The Light / Balanced / Smart tiers used to run only in WebAssembly inside
+ * the WebView. They now download through the Android plugin into app-private
+ * storage and load with llama.cpp (llama-cpp-pro), which is roughly three
+ * times faster at generation and far faster at prompt processing on a phone.
+ * The WebAssembly path is kept, unchanged, as the fallback: a device without
+ * the arm64 native library, or a native load that fails, still has a working
+ * on-device model instead of an error screen.
+ * ------------------------------------------------------------------ */
+
+const NATIVE_PATHS_KEY = 'sofey_native_model_paths_v1';
+
+/** Where a downloaded catalog model lives, per model id. */
+function loadNativePaths(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(NATIVE_PATHS_KEY) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function saveNativePath(id: string, path: string) {
+  try {
+    const all = loadNativePaths();
+    all[id] = path;
+    localStorage.setItem(NATIVE_PATHS_KEY, JSON.stringify(all));
+  } catch {
+    // storage full: the file is still usable for this session
+  }
+}
+
+function forgetNativePath(id: string) {
+  try {
+    const all = loadNativePaths();
+    delete all[id];
+    localStorage.setItem(NATIVE_PATHS_KEY, JSON.stringify(all));
+  } catch {
+    // ignore
+  }
+}
+
+/** Stable file name for a catalog tier, so a re-download resumes the same file. */
+function catalogFileName(id: string) {
+  return `sofey-${id.replace(/[^a-z0-9._-]/gi, '_')}.gguf`;
+}
+
+/** 'native' when the loaded model runs on llama.cpp, 'web' when it runs in WebAssembly. */
+export type BrainEngine = 'native' | 'web' | null;
+let engine: BrainEngine = null;
+export const brainEngine = (): BrainEngine => engine;
+
+/** Why the native engine was not used, for the Engine sheet. Null when it was. */
+let nativeFailure: string | null = null;
+export const brainNativeFailure = () => nativeFailure;
+
+/** Context window sized by device RAM, shared by both engines. */
+function contextForDevice(): number {
+  const ram = typeof navigator !== 'undefined' ? Number((navigator as any).deviceMemory || 0) : 0;
+  return ram >= 8 ? 4096 : ram >= 6 ? 3072 : 2048;
+}
+
+/** Loads a GGUF from an absolute path with the native engine. */
+async function loadNativeFromPath(path: string, onProgress?: (fraction: number) => void) {
+  const { initLlama } = await import('llama-cpp-pro');
+  const autoThreads = Math.min(6, Math.max(4, (typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4) - 2));
+  const threadCount = cpuThreadsPref() || autoThreads;
+  return initLlama({
+    model: path,
+    n_ctx: contextForDevice(),
+    n_threads: threadCount,
+    n_batch: 64,
+    n_gpu_layers: 0,
+    use_mmap: true,
+    use_mlock: false,
+    embedding: false,
+    ctx_shift: true,
+  }, (fraction: number) => onProgress?.(fraction > 1 ? fraction / 100 : fraction));
+}
+
+/** Downloads a catalog tier natively (resuming if needed) and returns its path. */
+async function ensureCatalogModelNative(model: BrainModel, onProgress?: (fraction: number) => void) {
+  const fileName = catalogFileName(model.id);
+  const known = loadNativePaths()[model.id];
+  if (known) {
+    // Already on disk: no network at all.
+    return known;
+  }
+  const bytes = (() => {
+    const value = parseFloat(model.sizeLabel);
+    if (!Number.isFinite(value)) return undefined;
+    return Math.round(value * (model.sizeLabel.includes('GB') ? 1073741824 : 1048576));
+  })();
+  const result = await downloadNativeModel({
+    url: model.url,
+    fileName,
+    ...(bytes ? { bytes } : {}),
+  });
+  saveNativePath(model.id, result.path);
+  onProgress?.(1);
+  return result.path;
+}
+
 export async function loadBrain(id: string, onProgress?: (fraction: number) => void) {
   const model = BRAIN_MODELS.find((m) => m.id === id);
   if (!model) throw new Error('Unknown model');
@@ -214,6 +318,25 @@ export async function loadBrain(id: string, onProgress?: (fraction: number) => v
     } catch (e) {
       if (e instanceof Error && e.message.startsWith('Not enough')) throw e;
     }
+    // Native first: same GGUF, llama.cpp instead of WebAssembly.
+    if (nativeModelFilesAvailable()) {
+      try {
+        const path = await ensureCatalogModelNative(model, onProgress);
+        nativeLlamaContext = await loadNativeFromPath(path, onProgress);
+        engine = 'native';
+        nativeFailure = null;
+        loadedId = id;
+        saveBrainPrefs({ ...loadBrainPrefs(), modelId: id });
+        return;
+      } catch (error) {
+        // Fall through to WebAssembly on the same tier. The file on disk is kept.
+        if (nativeLlamaContext?.release) await nativeLlamaContext.release().catch(() => undefined);
+        nativeLlamaContext = null;
+        loadedId = null;
+        nativeFailure = error instanceof Error ? error.message : String(error);
+        console.warn('Native model load failed, falling back to WebAssembly:', nativeFailure);
+      }
+    }
     const w = instance();
     if (w.isModelLoaded()) await w.exit().catch(() => undefined);
     const oldUrl = typeof window !== 'undefined' ? (window as any).__claraLocalModelUrl : null;
@@ -226,6 +349,7 @@ export async function loadBrain(id: string, onProgress?: (fraction: number) => v
       useCache: true,
       progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0),
     });
+    engine = 'web';
     loadedId = id;
     saveBrainPrefs({ ...loadBrainPrefs(), modelId: id });
   })();
@@ -323,6 +447,7 @@ export async function loadImportedBrain(id: string, onProgress?: (fraction: numb
         loadedId = null;
         throw error;
       }
+      engine = 'native';
       loadedId = id;
       saveBrainPrefs({ ...loadBrainPrefs(), modelId: id, autoLoad: true });
     })();
@@ -364,6 +489,7 @@ export async function removeImportedBrain(id: string) {
 }
 
 export async function unloadBrain() {
+  engine = null;
   if (nativeLlamaContext) { await nativeLlamaContext.release().catch(() => undefined); nativeLlamaContext = null; }
   if (wllama?.isModelLoaded()) await wllama.exit().catch(() => undefined);
   wllama = null;
@@ -377,6 +503,12 @@ export async function removeBrainModel(id: string) {
   const model = BRAIN_MODELS.find((m) => m.id === id);
   if (!model) return;
   if (loadedId === id) await unloadBrain();
+  // The native copy is the big one; delete it too, or storage never comes back.
+  const nativePath = loadNativePaths()[id];
+  if (nativePath) {
+    await deleteNativeModelFile(nativePath).catch(() => undefined);
+    forgetNativePath(id);
+  }
   const mm = new ModelManager();
   const models = await mm.getModels();
   await Promise.all(models.filter((m) => m.url === model.url).map((m) => m.remove()));
@@ -479,3 +611,4 @@ export async function autoLoadBrain() {
   const have = await downloadedModels();
   if (have.includes(p.modelId)) await loadBrain(p.modelId).catch(() => undefined);
 }
+

@@ -125,7 +125,7 @@ import { speakOnDevice, stopDeviceSpeech } from './lib/deviceSpeech';
 import { PlaybackHold } from './lib/playbackHold';
 import { restorableCallSession } from './lib/callSession';
 import { playLoud } from './lib/audioOut';
-import { cleanForSpeech, splitForTts } from './lib/speechText';
+import { cleanForSpeech, createSentenceStream, splitForTts } from './lib/speechText';
 import { offlineJoke, offlineReply, offlineSweet } from './lib/offlineCompanion';
 import {
   ConversationMemory,
@@ -136,6 +136,7 @@ import {
   loadOfflineQueue,
   learnExplicitFactsOffline,
   memoryPrompt,
+  memoryPromptForTurn,
   pullServerMemory,
   pushServerMemory,
   saveMemory,
@@ -1102,7 +1103,13 @@ export default function App() {
 
   const handleSendMessage = async (
     text: string,
-    options?: { skipUserAppend?: boolean; activity?: string; speak?: boolean }
+    options?: {
+      skipUserAppend?: boolean;
+      activity?: string;
+      speak?: boolean;
+      onSentence?: (sentence: string) => void;
+      onToken?: () => void;
+    }
   ) => {
     setChatError(null);
     const shouldSpeak = options?.speak ?? profile.autoSpeak;
@@ -1185,7 +1192,9 @@ export default function App() {
           const layer3Profile = [
             partner.userNickname ? `Call the user ${partner.userNickname}.` : '',
             prefsPrompt(),
-            memoryPrompt(memory),
+            // Four relevant facts per turn instead of the whole memory dump:
+            // same persona and mode layers, a much smaller prompt.
+            memoryPromptForTurn(memory, text),
           ]
             .filter(Boolean)
             .join('\n');
@@ -1204,13 +1213,32 @@ export default function App() {
           ]
             .filter(Boolean)
             .join('\n\n');
+          // Sentence streaming: the call speaks the first sentence while the model
+          // is still generating the rest. `onSentence` is absent in plain chat.
+          const stream = options?.onSentence ? createSentenceStream(options.onSentence) : null;
+          let shownLen = 0;
           const out = await brainReply(
             system,
             [...history, { role: 'user', content: text }],
-            (soFar) => setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: soFar } : m))),
+            (soFar) => {
+              if (!stream) {
+                // Plain chat: live typing, one state update per token, as before.
+                setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: soFar } : m)));
+                return;
+              }
+              // Streaming call: React state updates once per finished sentence, not
+              // per token. The tokens themselves go straight to the speaker.
+              options?.onToken?.();
+              if (soFar.length > shownLen) {
+                const emitted = stream.push(soFar.slice(shownLen));
+                shownLen = soFar.length;
+                if (emitted) setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: soFar } : m)));
+              }
+            },
             undefined,
             genOptions(profile, mode)
           );
+          stream?.end();
           const final = out || reply.text;
           setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: final, actionSummaries: ['Answered by on-device AI'] } : m)));
           if (shouldSpeak) void playSpeech(final, id, true);
@@ -2362,6 +2390,9 @@ export default function App() {
             : `Good ${daypart}, it's ${profile.name}. What can I do for you?`;
         })()}
         onAsk={(text) => sendRef.current(text, { speak: false })}
+        onAskStream={(text, opts) =>
+          sendRef.current(text, { speak: false, onSentence: opts.onSentence, onToken: opts.onToken })
+        }
         onHangUp={handleHangUpCall}
       />
       <LivePhoneCallModal
@@ -2571,3 +2602,4 @@ export default function App() {
     </div>
   );
         }
+

@@ -15,9 +15,14 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(name = "SofeyModelFiles")
 public class SofeyModelFilesPlugin extends Plugin {
@@ -87,6 +92,172 @@ public class SofeyModelFilesPlugin extends Plugin {
             //noinspection ResultOfMethodCallIgnored
             destination.delete();
             call.reject("Could not copy the GGUF into Sofey's private storage: " + error.getMessage(), error);
+        }
+    }
+
+    // ---------------------------------------------------------------- download
+    //
+    // The catalog tiers are fetched here, natively, instead of by the WebView:
+    // the GGUF never crosses JS memory, an interrupted download resumes with a
+    // Range request instead of starting over, and the file is only handed to the
+    // inference engine after its size and header check out. Same pattern the
+    // voice-model downloader already uses (SofeyTtsPlugin), applied to models.
+
+    private volatile Thread downloadThread;
+    private final AtomicBoolean cancelDownload = new AtomicBoolean(false);
+
+    private File modelDir() {
+        File dir = new File(getContext().getFilesDir(), "sofey-models");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private void emitProgress(long received, long total) {
+        JSObject event = new JSObject();
+        event.put("received", received);
+        event.put("total", total);
+        notifyListeners("downloadProgress", event);
+    }
+
+    private static String sha256Of(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new java.io.FileInputStream(file)) {
+            byte[] buffer = new byte[256 * 1024];
+            int count;
+            while ((count = in.read(buffer)) != -1) digest.update(buffer, 0, count);
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte b : digest.digest()) hex.append(String.format("%02x", b));
+        return hex.toString();
+    }
+
+    private static boolean hasGgufHeader(File file) {
+        try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(file, "r")) {
+            byte[] magic = new byte[4];
+            f.readFully(magic);
+            return magic[0] == 'G' && magic[1] == 'G' && magic[2] == 'U' && magic[3] == 'F';
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    /** Downloads a catalog model into app-private storage. Resumable, size-checked. */
+    @PluginMethod
+    public void downloadModel(final PluginCall call) {
+        final String url = call.getString("url");
+        final String fileName = call.getString("fileName", "model.gguf");
+        final Long expectedBytes = call.getLong("bytes");
+        final String expectedSha = call.getString("sha256");
+        if (url == null || url.isEmpty()) { call.reject("Missing model URL."); return; }
+        if (fileName.contains("/") || fileName.contains("..")) { call.reject("Invalid model file name."); return; }
+
+        final File dir = modelDir();
+        final File target = new File(dir, fileName);
+        final File part = new File(dir, fileName + ".part");
+        cancelDownload.set(false);
+
+        downloadThread = new Thread(() -> {
+            boolean keepPartial = false;
+            try {
+                // Already downloaded and complete: nothing to do.
+                if (target.exists() && (expectedBytes == null || expectedBytes <= 0 || target.length() == expectedBytes)) {
+                    JSObject done = new JSObject();
+                    done.put("path", target.getAbsolutePath());
+                    done.put("size", target.length());
+                    call.resolve(done);
+                    return;
+                }
+                if (expectedBytes != null && expectedBytes > 0) {
+                    long free = dir.getUsableSpace();
+                    if (free < (long) (expectedBytes * 1.2)) {
+                        throw new IOException("Not enough free storage for this model: needs about " + (expectedBytes / 1048576) + " MB.");
+                    }
+                }
+                long have = part.exists() ? part.length() : 0;
+                HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+                connection.setConnectTimeout(20000);
+                connection.setReadTimeout(30000);
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestProperty("User-Agent", "Sofey/1.0 (Android)");
+                if (have > 0) connection.setRequestProperty("Range", "bytes=" + have + "-");
+                int code = connection.getResponseCode();
+                boolean resumed = code == HttpURLConnection.HTTP_PARTIAL && have > 0;
+                if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                    throw new IOException("Download failed with HTTP " + code + ".");
+                }
+                if (!resumed) have = 0;
+                long total = expectedBytes != null && expectedBytes > 0 ? expectedBytes : connection.getContentLengthLong() + have;
+                long done = have;
+                try (InputStream input = connection.getInputStream();
+                     FileOutputStream output = new FileOutputStream(part, resumed)) {
+                    byte[] buffer = new byte[256 * 1024];
+                    int count;
+                    long lastEmit = 0;
+                    while ((count = input.read(buffer)) != -1) {
+                        if (cancelDownload.get()) { keepPartial = true; throw new IOException("cancelled"); }
+                        output.write(buffer, 0, count);
+                        done += count;
+                        long now = System.currentTimeMillis();
+                        if (now - lastEmit > 250) { lastEmit = now; emitProgress(done, total); }
+                    }
+                    output.flush();
+                } finally {
+                    connection.disconnect();
+                }
+                emitProgress(done, total);
+                if (expectedBytes != null && expectedBytes > 0 && part.length() != expectedBytes) {
+                    throw new IOException("Download incomplete: got " + part.length() + " of " + expectedBytes + " bytes.");
+                }
+                if (!hasGgufHeader(part)) throw new IOException("The downloaded file is not a GGUF model.");
+                String actualSha = null;
+                if (expectedSha != null && !expectedSha.isEmpty()) {
+                    actualSha = sha256Of(part);
+                    if (!actualSha.equalsIgnoreCase(expectedSha)) {
+                        throw new IOException("Checksum mismatch: the downloaded model is not the expected file.");
+                    }
+                }
+                if (target.exists() && !target.delete()) throw new IOException("Could not replace the existing model file.");
+                if (!part.renameTo(target)) throw new IOException("Could not finalize the model file.");
+                JSObject done = new JSObject();
+                done.put("path", target.getAbsolutePath());
+                done.put("size", target.length());
+                if (actualSha != null) done.put("sha256", actualSha);
+                call.resolve(done);
+            } catch (Throwable error) {
+                // A partial file is kept only when the user cancelled, so the next
+                // attempt resumes. Any other failure deletes it: a corrupt model
+                // must never be offered to the engine.
+                if (!keepPartial && part.exists()) part.delete();
+                call.reject("Could not download the model: " + error.getMessage(), "model_download_failed", error instanceof Exception ? (Exception) error : null);
+            } finally {
+                downloadThread = null;
+            }
+        }, "sofey-model-download");
+        downloadThread.start();
+    }
+
+    @PluginMethod
+    public void stopDownload(PluginCall call) {
+        cancelDownload.set(true);
+        call.resolve();
+    }
+
+    /** Reports whether a downloaded model file is present and usable. */
+    @PluginMethod
+    public void modelStatus(PluginCall call) {
+        String path = call.getString("path");
+        if (path == null || path.isEmpty()) { call.reject("Missing model path."); return; }
+        try {
+            File root = modelDir().getCanonicalFile();
+            File target = new File(path).getCanonicalFile();
+            if (!target.getParentFile().equals(root)) { call.reject("Not a Sofey model file."); return; }
+            JSObject result = new JSObject();
+            result.put("exists", target.exists());
+            result.put("size", target.exists() ? target.length() : 0);
+            result.put("gguf", target.exists() && hasGgufHeader(target));
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("Could not read the model file: " + error.getMessage(), error);
         }
     }
 }
