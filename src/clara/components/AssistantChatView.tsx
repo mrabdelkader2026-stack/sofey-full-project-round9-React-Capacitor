@@ -158,6 +158,10 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
   }, [activeActivity]);
 
   const TEXTY_FILE = /\.(txt|md|csv|json|log)$/i;
+  // Audio attachments are transcribed to text by the online transcriber: a text
+  // model cannot listen, and the MP3 never goes to the model itself.
+  const AUDIO_FILE = /\.(mp3|m4a|aac|ogg|oga|opus|wav|webm|flac|amr)$/i;
+  const isAudioFile = (f: File) => f.type.startsWith('audio/') || AUDIO_FILE.test(f.name);
   const fmtSize = (bytes: number) =>
     bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
@@ -179,6 +183,20 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
           } catch {
             parts.push(`[Attached file: ${f.name} - could not be read]`);
           }
+        } else if (isAudioFile(f)) {
+          // Turn the voice note into text with the transcriber the dictation button
+          // already uses. Offline there is nothing to send it to, and that is said
+          // plainly instead of pretending the model heard it.
+          try {
+            const said = await transcribeAttachment(f);
+            parts.push(
+              said
+                ? `[Attached voice note: ${f.name}]\n${said}`
+                : `[Attached voice note: ${f.name} - nothing was heard in it]`,
+            );
+          } catch {
+            parts.push(`[Attached voice note: ${f.name} - could not be transcribed. Transcription needs the network; the file was not sent to the chat model.]`);
+          }
         } else if (f.type.startsWith('image/')) {
           // P5.26: honest note - a text-only model cannot read a JPG.
           parts.push(`[Attached photo: ${f.name} - the on-device model cannot read photos; describe it in words or switch the engine to Online]`);
@@ -190,6 +208,19 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
       if (!outgoing.trim()) return;
     }
     await onSendMessage(outgoing);
+  };
+
+  /** Sends one audio file to the existing transcribe endpoint and returns the text. */
+  const transcribeAttachment = async (file: File): Promise<string> => {
+    const audioBase64 = await blobToBase64(file);
+    const res = await authFetch('/api/assistant/transcribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioBase64, mimeType: file.type || 'audio/mpeg' }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((data && data.error) || 'Could not transcribe the audio.');
+    return String((data && data.text) || '').trim();
   };
 
   const blobToBase64 = (blob: Blob): Promise<string> =>
@@ -826,6 +857,11 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                 Photos can't be read by the on-device model - describe what you need in words, or switch the engine to Online.
               </p>
             )}
+            {attachments.some((f) => isAudioFile(f)) && (
+              <p className="w-full text-[11px] text-amber-700 dark:text-amber-300">
+                Voice notes are turned into text by the online transcriber. That needs the network; without it the note is skipped and nothing else is sent.
+              </p>
+            )}
           </div>
         )}
 
@@ -838,7 +874,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
             <input
               type="file"
               multiple
-              accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.json"
+              accept="image/*,audio/*,.mp3,.m4a,.opus,.ogg,.wav,.pdf,.doc,.docx,.txt,.md,.csv,.json"
               className="sr-only"
               onChange={(e) => {
                 const files = Array.from(e.target.files || []);
