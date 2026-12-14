@@ -1,6 +1,6 @@
 // @ts-nocheck -- ported verbatim from the original Clara app
 import { authFetch } from './lib/backend';
-import { exportJsonFile } from './lib/backup';
+import { exportBackup } from './lib/backup';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Brain,
@@ -95,7 +95,7 @@ import { RhythmSettings, loadRhythm, saveRhythm, syncRhythm } from './lib/rhythm
 import { StoryEntry, syncAnniversaries } from './lib/story';
 import { Nudge, computeNudges } from './lib/nudges';
 import { HandsFreeState, startHandsFree, stopHandsFree } from './lib/handsFree';
-import { autoLoadBrain, BRAIN_MODELS, brainModelId, brainReady, brainReply, stripThinking } from './lib/offlineBrain';
+import { autoLoadBrain, BRAIN_MODELS, brainModelId, brainReady, brainReply, hasLocalModelInstalled, stripThinking } from './lib/offlineBrain';
 import { ENGINE_ROUTING_EVENT, activeEngine, enginePillLabel, loadEngineRouting, setEngineRouting } from './lib/engineRouting';
 import { EngineSheet } from './components/EngineSheet';
 import { PersonaHubView } from './components/PersonaHubView';
@@ -1137,6 +1137,16 @@ export default function App() {
     }
 
     const answerOffline = async () => {
+      // A restart leaves the model on disk but unloaded. Load it before the first
+      // turn, otherwise the first message after opening the app gets the scripted
+      // fallback even though the model is sitting right there.
+      if (!brainReady()) {
+        try {
+          await autoLoadBrain();
+        } catch {
+          // Reported through the fallback text below; the app must not stall here.
+        }
+      }
       // Work requests ("summarize: ...", "translate to French: ...", "write an email ...")
       // go to the on-device task engine, which allows longer, structured answers.
       const work = detectTask(text);
@@ -1162,6 +1172,7 @@ export default function App() {
         partner,
         tasks,
         memory,
+        brain: brainReady() ? 'ready' : (await hasLocalModelInstalled()) ? 'installed' : 'none',
       });
       reply.actions.forEach((a) => executeAssistantAction(a.name, a.args));
       // A downloaded on-device model answers open conversation for real.
@@ -1239,12 +1250,28 @@ export default function App() {
             genOptions(profile, mode)
           );
           stream?.end();
-          const final = out || reply.text;
+          const final = (out || '').trim();
+          if (!final) {
+            // The model finished without a word. That is its own state: say it
+            // plainly instead of silently swapping in the scripted reply.
+            const emptyText = 'The on-device model finished without saying anything. Try rephrasing, or load a different model in the Her tab.';
+            setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: emptyText, actionSummaries: ['On-device AI - empty answer'] } : m)));
+            setChatError('The on-device model returned an empty answer. It may have run out of context; try a shorter message or reload the model.');
+            if (shouldSpeak) void playSpeech(emptyText, id, true);
+            return emptyText;
+          }
           setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: final, actionSummaries: ['Answered by on-device AI'] } : m)));
           if (shouldSpeak) void playSpeech(final, id, true);
           return final;
-        } catch {
+        } catch (err) {
+          // A failed on-device turn used to disappear without a trace, which read
+          // as the model silently refusing. Show the real reason instead.
+          const reason = err instanceof Error ? err.message : String(err || '');
           setMessages((prev) => prev.filter((m) => m.id !== id));
+          setChatError(
+            `The on-device model could not answer: ${reason || 'it stopped without reporting a reason'}. The model is still loaded, so try again, or reload it in the Her tab.`,
+          );
+          return '';
         }
       }
       if (reply.queue) {
@@ -1700,22 +1727,16 @@ export default function App() {
     }
   };
 
-  const handleExportData = () => {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      profile: { ...profile, customAvatarDataUrl: null },
-      tasks,
-      notes,
-      preferences,
-      activityEntries,
-      devices,
-    };
-    // A plain <a download> click does nothing inside the Android app, so the export
-    // goes through the same save-and-share path as the backup file.
-    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
-    void exportJsonFile(`sofey-data-${stamp}.json`, JSON.stringify(payload, null, 2)).catch((err) => {
+  const handleExportData = async () => {
+    // One file, the same one Back up writes: settings and Sofey history in two
+    // sections. Export used to write a different, settings-only file that Restore
+    // then refused, which made the pair useless together.
+    try {
+      const result = await exportBackup();
+      window.alert(`Saved ${result.fileName}: ${result.summary.keys} entries and ${result.summary.messages} chat messages. Restore accepts this same file.`);
+    } catch (err) {
       window.alert(`Could not save the file: ${err instanceof Error ? err.message : String(err)}`);
-    });
+    }
   };
 
   const handleResetMemory = () => {
