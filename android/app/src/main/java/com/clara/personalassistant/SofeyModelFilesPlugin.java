@@ -161,10 +161,10 @@ public class SofeyModelFilesPlugin extends Plugin {
             try {
                 // Already downloaded and complete: nothing to do.
                 if (target.exists() && (expectedBytes == null || expectedBytes <= 0 || target.length() == expectedBytes)) {
-                    JSObject done = new JSObject();
-                    done.put("path", target.getAbsolutePath());
-                    done.put("size", target.length());
-                    call.resolve(done);
+                    JSObject existing = new JSObject();
+                    existing.put("path", target.getAbsolutePath());
+                    existing.put("size", target.length());
+                    call.resolve(existing);
                     return;
                 }
                 if (expectedBytes != null && expectedBytes > 0) {
@@ -218,11 +218,11 @@ public class SofeyModelFilesPlugin extends Plugin {
                 }
                 if (target.exists() && !target.delete()) throw new IOException("Could not replace the existing model file.");
                 if (!part.renameTo(target)) throw new IOException("Could not finalize the model file.");
-                JSObject done = new JSObject();
-                done.put("path", target.getAbsolutePath());
-                done.put("size", target.length());
-                if (actualSha != null) done.put("sha256", actualSha);
-                call.resolve(done);
+                JSObject finished = new JSObject();
+                finished.put("path", target.getAbsolutePath());
+                finished.put("size", target.length());
+                if (actualSha != null) finished.put("sha256", actualSha);
+                call.resolve(finished);
             } catch (Throwable error) {
                 // A partial file is kept only when the user cancelled, so the next
                 // attempt resumes. Any other failure deletes it: a corrupt model
