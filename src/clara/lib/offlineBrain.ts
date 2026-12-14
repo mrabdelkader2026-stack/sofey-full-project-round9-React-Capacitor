@@ -7,7 +7,7 @@
 import { Wllama, ModelManager } from '@wllama/wllama';
 import { cpuThreadsPref } from './cpuThreads';
 import wasmUrl from '@wllama/wllama/esm/wasm/wllama.wasm?url';
-import { deleteNativeModelFile, downloadNativeModel, nativeModelFilesAvailable, pickNativeModelFile } from './nativeModelFiles';
+import { deleteNativeModelFile, downloadNativeModel, nativeModelFilesAvailable, onNativeModelProgress, pickNativeModelFile } from './nativeModelFiles';
 
 export interface BrainModel {
   id: string;
@@ -288,14 +288,23 @@ async function ensureCatalogModelNative(model: BrainModel, onProgress?: (fractio
     if (!Number.isFinite(value)) return undefined;
     return Math.round(value * (model.sizeLabel.includes('GB') ? 1073741824 : 1048576));
   })();
-  const result = await downloadNativeModel({
-    url: model.url,
-    fileName,
-    ...(bytes ? { bytes } : {}),
+  // The plugin reports bytes as it goes. Without this listener the card sits at
+  // 0% for the whole file, which reads as a stalled download.
+  const handle = await onNativeModelProgress(({ received, total }) => {
+    if (total > 0) onProgress?.(Math.min(1, received / total));
   });
-  saveNativePath(model.id, result.path);
-  onProgress?.(1);
-  return result.path;
+  try {
+    const result = await downloadNativeModel({
+      url: model.url,
+      fileName,
+      ...(bytes ? { bytes } : {}),
+    });
+    saveNativePath(model.id, result.path);
+    onProgress?.(1);
+    return result.path;
+  } finally {
+    await handle?.remove();
+  }
 }
 
 export async function loadBrain(id: string, onProgress?: (fraction: number) => void) {
