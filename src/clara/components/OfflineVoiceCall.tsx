@@ -8,7 +8,7 @@ import { listenOnce, stopListening } from '../lib/listenOnce';
 import { speakOnDevice, stopDeviceSpeech } from '../lib/deviceSpeech';
 import { splitForTts } from '../lib/speechText';
 import { setSpeaking } from '../lib/looks';
-import { holdHandsFree, handsFreeIdle } from '../lib/handsFree';
+import { holdHandsFree, handsFreeParked } from '../lib/handsFree';
 import { canInterrupt, runCallLoop, type CallLoopHandle } from '../lib/callLoop';
 import { isLikelyEcho, startBargeProbe } from '../lib/bargeIn';
 import { resetAudioFocus } from '../lib/audioFocus';
@@ -35,6 +35,25 @@ const LABEL: Record<Phase, string> = {
   speaking: 'Speaking…',
   error: 'Voice problem',
 };
+
+/**
+ * The recogniser plugin reports Android's raw error text. Put it in words he can
+ * act on, and keep the raw text visible so nothing is hidden from him.
+ */
+export function plainCallError(detail?: string): string {
+  const raw = (detail || '').trim();
+  if (!raw) return 'The call stopped without a reason. Tap Try again.';
+  if (/insufficient permissions/i.test(raw)) {
+    return `The phone's speech service refused the microphone (the phone said "${raw}"). Open Settings > Apps > Google > Permissions > Microphone, allow it, then tap Try again.`;
+  }
+  if (/didn't understand|no speech input/i.test(raw)) {
+    return `The phone's speech service did not catch anything (the phone said "${raw}"). Tap Try again and start speaking right after you tap.`;
+  }
+  if (/recognition service|not available|unavailable/i.test(raw)) {
+    return `${raw} Install or enable the Google app (Speech Services) on this phone, then tap Try again.`;
+  }
+  return raw;
+}
 
 const LISTEN_TIMEOUT_MS = 12000;
 const LISTEN_GRACE_MS = 1500;
@@ -303,8 +322,10 @@ export const OfflineVoiceCall: React.FC<{
             if (!alive.current) return '';
           }
           if (!parked) {
-            // Wait for hands-free to finish parking before touching the one recogniser.
-            await handsFreeIdle();
+            // Wait for hands-free to finish parking before touching the one
+            // recogniser: idle() only waits for a start in flight, parked() also
+            // waits for its stop to settle.
+            await handsFreeParked();
             parked = true;
             if (!alive.current) return '';
           }
@@ -375,13 +396,16 @@ export const OfflineVoiceCall: React.FC<{
           if (reason === 'barge') {
             void stopped.then(() => recordBargeLatency(detected, nowMs())).catch(() => undefined);
           }
+          // The loop waits on this before it opens the mic again, so listening can
+          // never start on top of her own voice.
+          return stopped;
         },
         split: splitForTts,
         maxChunk: 220,
         onPhase: (next, detail) => {
           setPhase(next);
           setSpeaking(next === 'speaking');
-          if (next === 'error') setError(detail || 'Voice call failed.');
+          if (next === 'error') setError(plainCallError(detail));
           else if (next === 'listening') setError(null);
           persistCall();
         },
@@ -493,6 +517,11 @@ export const OfflineVoiceCall: React.FC<{
   };
   const enOn = callLanguage.startsWith('en');
   const arOn = callLanguage.startsWith('ar');
+  // The mic is genuinely open only in `listening`, with no mute and no paused call.
+  const listeningNow = !paused && !muted && phase === 'listening';
+  const vadLabel = listeningNow
+    ? 'Voice activity: the microphone is open and listening now'
+    : 'Voice activity: the microphone is closed right now';
   const dockBtn = 'w-12 h-12 rounded-full grid place-items-center border border-white/10 bg-white/10 text-white active:scale-95 transition';
   const restoredLines = restored ? restored.transcript.slice(-4) : [];
 
@@ -500,7 +529,7 @@ export const OfflineVoiceCall: React.FC<{
     <div className="fixed inset-0 z-[70] text-slate-100 overflow-hidden" style={{ background: '#0B0A10' }} role="dialog" aria-label={`Voice call with ${name}`}>
       <div className="absolute inset-x-0 top-0 h-[80%] pointer-events-none" aria-hidden="true">
         <div className="absolute inset-0" style={{ background: `radial-gradient(ellipse at 50% 40%, ${glow} 0%, transparent 62%)` }} />
-        <div className={`absolute inset-x-0 top-0 bottom-0 overflow-hidden ${phase === 'speaking' ? 'clara-speaking' : ''}`} style={{ WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)' }}>
+        <div className={`absolute inset-x-0 top-0 bottom-0 overflow-hidden ${phase === 'speaking' ? 'clara-speaking' : ''} sofey-call-${paused ? 'paused' : phase}`} style={{ WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)' }}>
           <AvatarPortrait src={avatarSrc} name={name} sizeClass="w-full h-full" roundedClass="rounded-none" />
         </div>
         {/* Use the same photo silhouette as the live call. */}
@@ -527,7 +556,20 @@ export const OfflineVoiceCall: React.FC<{
         .sofey-halo-a{transform-origin:150px 200px;animation:sofeyHaloA 6s ease-in-out infinite}
         .sofey-halo-b{transform-origin:150px 200px;animation:sofeyHaloB 8s ease-in-out infinite}
         .sofey-halo-live{animation:sofeyBreath 2.4s ease-in-out infinite}
-        @media (prefers-reduced-motion: reduce){.sofey-halo-a,.sofey-halo-b,.sofey-halo-live{animation:none}}
+        /* Her body follows the call: leaning in while he talks, a gentle pulse while
+           she talks, slow breathing in silence. Transform only, so nothing reflows. */
+        @keyframes sofeyLean{0%,100%{transform:scale(1.015) rotate(-0.5deg)}50%{transform:scale(1.035) rotate(0.45deg)}}
+        @keyframes sofeySpeakPulse{0%,100%{transform:scale(1.01)}50%{transform:scale(1.04)}}
+        @keyframes sofeyBreathe{0%,100%{transform:scale(1)}50%{transform:scale(1.018)}}
+        .sofey-call-listening{animation:sofeyLean 5.2s ease-in-out infinite}
+        .sofey-call-speaking{animation:sofeySpeakPulse 1.7s ease-in-out infinite}
+        .sofey-call-thinking{animation:sofeyBreathe 3.4s ease-in-out infinite}
+        .sofey-call-starting,.sofey-call-error,.sofey-call-paused{animation:sofeyBreathe 4.6s ease-in-out infinite}
+        @media (prefers-reduced-motion: reduce){
+          .sofey-halo-a,.sofey-halo-b,.sofey-halo-live,
+          .sofey-call-listening,.sofey-call-speaking,.sofey-call-thinking,
+          .sofey-call-starting,.sofey-call-error,.sofey-call-paused{animation:none}
+        }
       `}</style>
 
       <div className="absolute inset-x-0 top-0 z-10 px-4 pt-[max(14px,env(safe-area-inset-top))] flex items-start justify-between">
@@ -620,9 +662,17 @@ export const OfflineVoiceCall: React.FC<{
           <button type="button" onClick={interrupt} disabled={paused || !canInterrupt(phase)} aria-label="Interrupt her" title={bargeState === 'tap-only' ? 'This phone cannot listen while she speaks, so tapping here is how you stop her' : 'Stop her mid-reply'} className={`${dockBtn} disabled:opacity-40`}>
             <Volume2 className="w-5 h-5" />
           </button>
-          <div className={`${dockBtn} relative`} role="img" aria-label="Hands-free listening" title={bargeState === 'tap-only' ? 'Hands-free: she listens again after each reply. Talk-over needs tap on this phone.' : 'Hands-free: talk over her to interrupt, she listens again after each reply'}>
-            <AudioLines className="w-5 h-5" />
-            <span className="absolute -bottom-1 -right-1 text-[8px] font-bold rounded-full bg-slate-700 px-1 py-px">VAD</span>
+          {/* VAD is a live microphone indicator, not decoration: it lights only while
+              the recogniser is actually open, so a dead mic can never look armed. */}
+          <div
+            className={`${dockBtn} relative`}
+            role="img"
+            aria-label={vadLabel}
+            title={vadLabel}
+          >
+            <AudioLines className={`w-5 h-5 ${listeningNow ? 'text-emerald-300' : 'text-slate-300'}`} />
+            <span className={`absolute -bottom-1 -right-1 text-[8px] font-bold rounded-full px-1 py-px ${listeningNow ? 'bg-emerald-500 text-slate-950' : 'bg-slate-700 text-slate-300'}`}>VAD</span>
+            {listeningNow && <span className="absolute inset-0 rounded-full ring-2 ring-emerald-400/60 animate-ping" aria-hidden="true" />}
           </div>
         </div>
       </div>
@@ -643,7 +693,7 @@ export const OfflineVoiceCall: React.FC<{
                 <option className="text-slate-900" value="fr-FR">Français</option>
               </select>
             </label>
-            <p className="text-[11px] text-slate-400">On-device engine. Works offline and uses your phone's installed speech services. Captions show one language, as spoken. VAD is a status badge: she listens again after each reply.</p>
+            <p className="text-[11px] text-slate-400">On-device engine. Works offline and uses your phone's installed speech services. Captions show one language, as spoken. VAD lights up while the microphone is actually open.</p>
             <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 space-y-1.5">
               <p className="text-[11px] text-slate-300">
                 Talk-over: <span className="font-semibold text-white">{bargeState === 'tap-only' ? 'tap only on this phone' : bargeState === 'on' ? 'on' : 'not tried yet'}</span>
