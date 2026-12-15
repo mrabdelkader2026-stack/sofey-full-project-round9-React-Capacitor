@@ -146,6 +146,11 @@ function errorText(err: unknown): string {
 export function isRetryableListenError(err: unknown): boolean {
   const s = errorText(err).toLowerCase();
   if (!s) return true; // unknown-but-empty failure: safe to retry once more
+  // A recogniser refused because another session still holds the microphone reads
+  // exactly like a permission error ("Insufficient permissions"). listenOnce tags
+  // that case, and Android itself says it in those words: retry, never end the call.
+  if (s.includes('mic-busy') || s.includes('insufficient permissions')) return true;
+  if (s.includes('mic-denied')) return false;
   // Fatal wins over retryable if both match (e.g. "permission denied, aborted").
   if (FATAL.some((k) => s.includes(k))) return false;
   if (RETRYABLE.some((k) => s.includes(k))) return true;
