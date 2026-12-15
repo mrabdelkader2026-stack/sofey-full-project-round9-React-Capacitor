@@ -4,7 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 import { toMediaSpeaker } from '../lib/audioOut';
 import { withRecognizer } from '../lib/handsFree';
-import { BubbleText, TypingBubble } from './primitives';
+import { BubbleText, StatusDot, TypingBubble } from './primitives';
 import { beginListening, reduceVoice, type VoicePhase } from '../lib/voicePhase';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -351,9 +351,9 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
       {/* Dev7 header: avatar, name, two engine pills, day/dark switch, then mode chips */}
       <div className="px-4 sm:px-6 pt-3 pb-2.5 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-3">
-          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-14 h-14" />
+          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-8 h-8" />
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-display font-semibold text-slate-900 dark:text-slate-100 truncate leading-tight">
+            <h2 className="text-[15px] font-display font-semibold text-slate-900 dark:text-slate-100 truncate leading-tight">
               {profile.name}
             </h2>
             <button
@@ -437,6 +437,26 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
           >
             Incognito
             <span className="text-[8px] font-bold tracking-wide uppercase rounded bg-amber-400 text-[#2a1707] px-1 py-0.5 leading-none shrink-0">Soon</span>
+          </span>
+        </div>
+      </div>
+
+      {/* Together stage: one fixed 236 dp band, so the chat under it always shows
+          three full bubbles instead of one. His colours, his portrait. */}
+      <div className="relative shrink-0 h-[236px] overflow-hidden border-b border-slate-200 dark:border-slate-800">
+        <div className="absolute inset-0 bg-gradient-to-b from-rose-50/80 via-white/50 to-transparent dark:from-rose-950/45 dark:via-slate-900/50 dark:to-transparent" />
+        <div className="absolute inset-0 flex items-center justify-center pt-1">
+          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-[150px] h-[150px]" />
+        </div>
+        <div className="absolute left-4 bottom-3 inline-flex items-center gap-2 rounded-full bg-white/85 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-200">
+          <StatusDot
+            state={engine === 'device' ? 'ready' : engine === 'online' ? 'ready' : 'error'}
+            label={engine === 'device' ? 'On device' : engine === 'online' ? 'Online' : 'No engine'}
+          />
+          <span>
+            {engine === 'device' ? 'On device' : engine === 'online' ? 'Online' : 'Basic replies'}
+            {' · '}
+            {profile.name}
           </span>
         </div>
       </div>
@@ -867,10 +887,10 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="flex items-center gap-2">
+        <form onSubmit={handleSubmit} className="flex items-center gap-3">
           <label
             aria-label="Attach a file"
-            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors shrink-0 cursor-pointer"
+            className="min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors shrink-0 cursor-pointer"
           >
             <Paperclip className="w-5 h-5" />
             <input
@@ -910,14 +930,14 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                 : `Message ${profile.name}...`
             }
             disabled={sending || transcribing}
-            className="flex-1 min-w-0 min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="flex-1 min-w-0 min-h-[48px] px-4 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
 
           <button
             type="submit"
             disabled={!input.trim() || sending || transcribing}
             aria-label="Send message"
-            className="min-h-[44px] px-4 py-2.5 rounded-xl shrink-0 bg-amber-500 hover:bg-amber-400 text-[#1E1815] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="min-h-[48px] min-w-[48px] px-4 py-2.5 rounded-xl shrink-0 bg-amber-500 hover:bg-amber-400 text-[#1E1815] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap"
           >
             <Send className="w-4 h-4" />
             <span className="hidden sm:inline">Send</span>
