@@ -1,5 +1,6 @@
 // @ts-nocheck -- ported verbatim from the original Clara app
 import { authFetch } from './lib/backend';
+import { StatusDot } from './components/primitives';
 import { exportBackup } from './lib/backup';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -1892,7 +1893,16 @@ export default function App() {
               className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/70 text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap min-w-0 shrink"
               title="AI Engine settings"
             >
-              <Cpu className="w-3.5 h-3.5 text-indigo-500" />
+              <StatusDot
+                state={brainReady() ? 'ready' : online ? 'ready' : 'error'}
+                label={
+                  brainReady()
+                    ? 'On-device model ready'
+                    : online
+                      ? 'Online model ready'
+                      : 'No engine: offline and no on-device model loaded'
+                }
+              />
               <span className="max-w-[90px] sm:max-w-[220px] truncate">
                 {enginePillLabel({
                   routing: engineRouting,
@@ -2344,11 +2354,11 @@ export default function App() {
       >
         {(
           [
-            { key: 'chat', label: 'Chat', Icon: MessageSquare, tab: 'assistant' as AppTab },
-            { key: 'call', label: 'Call', Icon: Phone, action: () => { stopSpeech(); setCallOpen(true); } },
-            { key: 'persona', label: 'Persona', Icon: Heart, tab: 'persona' as AppTab },
-            { key: 'tasks', label: 'Tasks', Icon: CheckSquare, tab: 'tasks' as AppTab },
-            { key: 'settings', label: 'Settings', Icon: Cpu, tab: 'settings' as AppTab },
+            { key: 'chat', label: 'Together', Icon: MessageSquare, tab: 'assistant' as AppTab },
+            { key: 'call', label: 'Talk', Icon: Phone, action: () => { stopSpeech(); setCallOpen(true); } },
+            { key: 'persona', label: 'Her', Icon: Heart, tab: 'persona' as AppTab },
+            { key: 'tasks', label: 'Routines', Icon: CheckSquare, tab: 'tasks' as AppTab },
+            { key: 'settings', label: 'Engine', Icon: Cpu, tab: 'settings' as AppTab },
           ] as Array<{ key: string; label: string; Icon: React.ElementType; tab?: AppTab; action?: () => void }>
         ).map(({ key, label, Icon, tab, action }) => {
           const groups: Record<string, AppTab[]> = {
@@ -2623,4 +2633,3 @@ export default function App() {
     </div>
   );
         }
-
