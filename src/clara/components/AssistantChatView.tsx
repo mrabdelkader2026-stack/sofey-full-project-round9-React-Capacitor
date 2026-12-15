@@ -501,7 +501,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
               className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed ${
+                className={`max-w-[80%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed ${
                   isUser
                     ? 'bg-indigo-600 text-white'
                     : 'bg-slate-100 dark:bg-slate-800/90 text-slate-900 dark:text-slate-100'
