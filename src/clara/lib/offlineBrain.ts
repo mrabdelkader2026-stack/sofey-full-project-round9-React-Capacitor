@@ -8,6 +8,7 @@ import { Wllama, ModelManager } from '@wllama/wllama';
 import { cpuThreadsPref } from './cpuThreads';
 import wasmUrl from '@wllama/wllama/esm/wasm/wllama.wasm?url';
 import { deleteNativeModelFile, downloadNativeModel, nativeModelFilesAvailable, nativeModelStatus, onNativeModelProgress, pickNativeModelFile } from './nativeModelFiles';
+import { CHAT_STOPS, chatFamilyOf, formatChatPrompt, stripTurnMarkers } from './chatPrompt';
 
 export interface BrainModel {
   id: string;
@@ -655,6 +656,20 @@ export function stripThinking(t: string) {
   return out.replace(/^\s+/, '');
 }
 
+/** True when the loaded engine can render the chat template stored in the GGUF. */
+function engineCanFormatChat(context: any) {
+  const templates = context?.model?.chatTemplates;
+  if (!templates) return false;
+  return !!(templates.minja?.default || templates.minja?.toolUse || templates.llamaChat);
+}
+
+/** Everything we know about the loaded model, used to pick a prompt family. */
+function loadedModelHint() {
+  const catalog = BRAIN_MODELS.find((m) => m.id === loadedId);
+  const path = typeof nativeLlamaContext?.model?.path === 'string' ? nativeLlamaContext.model.path : '';
+  return [loadedId, catalog?.arch, catalog?.url, path].filter(Boolean).join(' ');
+}
+
 /** Generates a reply on-device. Streams tokens through onToken. */
 export async function brainReply(
   system: string,
@@ -670,25 +685,47 @@ export async function brainReply(
     let raw = '';
     const stopNative = () => { void nativeLlamaContext?.stopCompletion?.().catch(() => undefined); };
     signal?.addEventListener('abort', stopNative, { once: true });
+    const onEvent = (event: any) => {
+      const token = typeof event?.token === 'string' ? event.token : '';
+      if (token) {
+        raw += token;
+        const shown = stripThinking(raw);
+        if (shown) onToken?.(shown);
+      }
+    };
+    const sampling = { n_predict: opts.maxTokens ?? 220, temperature: opts.temperature ?? 0.8, top_p: 0.9, top_k: 40 };
+    const withOwnPrompt = () => {
+      const family = chatFamilyOf(loadedModelHint());
+      return {
+        ...sampling,
+        prompt: formatChatPrompt(family, system, history.slice(-(opts.turns ?? 10))),
+        stop: CHAT_STOPS[family],
+      };
+    };
     try {
-      const result = await nativeLlamaContext.completion({
-        messages,
-        n_predict: opts.maxTokens ?? 220,
-        temperature: opts.temperature ?? 0.8,
-        top_p: 0.9,
-        top_k: 40,
-        jinja: true,
-        enable_thinking: false,
-        chat_template_kwargs: { enable_thinking: false },
-      }, (event: any) => {
-        const token = typeof event?.token === 'string' ? event.token : '';
-        if (token) {
-          raw += token;
-          const shown = stripThinking(raw);
-          if (shown) onToken?.(shown);
+      // The engine renders the template stored in the GGUF when it has one. When
+      // it does not, handing it a message array throws before generating a token
+      // ("chatTemplates is undefined"), so the prompt is built here instead.
+      let result;
+      if (engineCanFormatChat(nativeLlamaContext)) {
+        try {
+          result = await nativeLlamaContext.completion({
+            ...sampling,
+            messages,
+            jinja: true,
+            enable_thinking: false,
+            chat_template_kwargs: { enable_thinking: false },
+          }, onEvent);
+        } catch (error) {
+          const text = error instanceof Error ? error.message : String(error);
+          if (!/chatTemplates|chat_template/i.test(text)) throw error;
+          raw = '';
+          result = await nativeLlamaContext.completion(withOwnPrompt(), onEvent);
         }
-      });
-      return stripThinking(result?.content || result?.text || raw).trim();
+      } else {
+        result = await nativeLlamaContext.completion(withOwnPrompt(), onEvent);
+      }
+      return stripTurnMarkers(stripThinking(result?.content || result?.text || raw)).trim();
     } finally {
       signal?.removeEventListener('abort', stopNative);
     }
@@ -729,4 +766,3 @@ export async function autoLoadBrain() {
   const have = await downloadedModels();
   if (have.includes(p.modelId)) await loadBrain(p.modelId).catch(() => undefined);
 }
-
