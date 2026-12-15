@@ -448,17 +448,6 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
         <div className="absolute inset-0 flex items-center justify-center pt-1">
           <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-[150px] h-[150px]" />
         </div>
-        <div className="absolute left-4 bottom-3 inline-flex items-center gap-2 rounded-full bg-white/85 dark:bg-slate-900/85 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-200">
-          <StatusDot
-            state={engine === 'device' ? 'ready' : engine === 'online' ? 'ready' : 'error'}
-            label={engine === 'device' ? 'On device' : engine === 'online' ? 'Online' : 'No engine'}
-          />
-          <span>
-            {engine === 'device' ? 'On device' : engine === 'online' ? 'Online' : 'Basic replies'}
-            {' · '}
-            {profile.name}
-          </span>
-        </div>
       </div>
 
       {/* Scrollable Feed - stage 8: soft gradient + her avatar faintly behind the chat */}
