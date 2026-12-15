@@ -11,6 +11,13 @@ interface AvatarPortraitProps {
   name: string;
   sizeClass?: string;
   roundedClass?: string;
+  /**
+   * Where the still image should sit inside the frame. A full-length portrait
+   * cropped into a circle loses the top of the head with a plain centre crop,
+   * so the stage passes a face-centred position. Default keeps the old centre
+   * crop, so no other screen changes.
+   */
+  objectClass?: string;
 }
 
 export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
@@ -18,6 +25,7 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
   name,
   sizeClass = 'w-11 h-11',
   roundedClass = 'rounded-full',
+  objectClass = '',
 }) => {
   const [failed, setFailed] = useState(false);
   const lookId = useLookId();
@@ -64,7 +72,7 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
       alt={`${name} avatar portrait`}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      className={`${sizeClass} ${roundedClass} object-cover shrink-0 border border-slate-200 dark:border-slate-800`}
+      className={`${sizeClass} ${roundedClass} object-cover ${objectClass} shrink-0 border border-slate-200 dark:border-slate-800`}
     />
   );
 };
