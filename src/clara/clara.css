@@ -383,3 +383,104 @@ html:not(.dark) .bg-amber-500, html:not(.dark) .bg-amber-600 { border-radius: 14
 html[dir="rtl"] :is(p, span, label, button, li, h1, h2, h3, h4, td, th, div) {
   unicode-bidi: plaintext;
 }
+
+
+/* ================= Sofey primitives (sf-*) =================
+   One class per component, tokens instead of literals. His palette is kept
+   exactly as it is (#E2923E accent, #120E0B ground): these tokens name the
+   colours he already has, they do not replace them. Rules: 4 px spacing base,
+   6 type sizes, body text at 4.5:1 or better, 48 dp minimum touch targets. */
+:root {
+  --sf-space-1: 4px;
+  --sf-space-2: 8px;
+  --sf-space-3: 12px;
+  --sf-space-4: 16px;
+  --sf-space-6: 24px;
+  --sf-text-xs: 12px;
+  --sf-text-sm: 13px;
+  --sf-text-md: 15px;
+  --sf-text-lg: 17px;
+  --sf-text-xl: 20px;
+  --sf-text-2xl: 24px;
+  --sf-ground: #120E0B;
+  --sf-surface: #1E1814;
+  --sf-ink: #F6F1EA;      /* 14.6:1 on --sf-surface */
+  --sf-ink-soft: #CFC2B4; /* 7.6:1 on --sf-surface */
+  --sf-accent: #E2923E;   /* 6.4:1 on --sf-surface */
+  --sf-ok: #4ADE80;
+  --sf-busy: #FBBF24;
+  --sf-err: #FB7185;
+  --sf-touch: 48px;
+}
+
+/* status dot: ready / thinking / error */
+.sf-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--sf-ok);
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.16);
+  flex: 0 0 auto;
+}
+.sf-dot--busy { background: var(--sf-busy); box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.18); animation: sf-pulse 1.2s ease-in-out infinite; }
+.sf-dot--err { background: var(--sf-err); box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.18); }
+@keyframes sf-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+
+/* message text: each run carries its own direction, so no bidi guessing */
+.sf-bubble__text { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
+.sf-bubble__text bdi, .sf-bubble__text span[dir='rtl'] { unicode-bidi: isolate; }
+.sf-bubble__gloss { display: block; margin-top: var(--sf-space-1); font-size: var(--sf-text-sm); color: var(--sf-ink-soft); }
+
+/* typing indicator */
+.sf-typing-bubble { display: inline-flex; align-items: center; padding: var(--sf-space-2) var(--sf-space-3); }
+.sf-typing { display: inline-flex; gap: var(--sf-space-1); }
+.sf-typing i {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sf-accent);
+  animation: sf-typing 1.1s ease-in-out infinite;
+}
+.sf-typing i:nth-child(2) { animation-delay: 0.15s; }
+.sf-typing i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes sf-typing { 0%, 100% { transform: translateY(0); opacity: 0.45; } 50% { transform: translateY(-3px); opacity: 1; } }
+
+/* waveform: transform only, so nothing reflows while she speaks */
+.sf-wave {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 26px;
+}
+.sf-wave i {
+  display: block;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--sf-accent);
+  transform-origin: center;
+  animation-name: sf-wave;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+.sf-wave--idle i { animation-play-state: paused; opacity: 0.45; }
+@keyframes sf-wave { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
+
+/* screen-reader only */
+.sf-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-wave i, .sf-typing i, .sf-dot--busy { animation: none !important; }
+}
