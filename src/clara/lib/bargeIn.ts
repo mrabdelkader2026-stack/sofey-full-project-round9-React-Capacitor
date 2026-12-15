@@ -39,7 +39,8 @@ export interface BargeHandlers {
 }
 
 export interface BargeSession {
-  stop: () => void;
+  /** Returning the platform's stop() promise lets the caller wait for the mic to be free. */
+  stop: () => void | Promise<void>;
 }
 
 export interface BargeDeps {
@@ -49,8 +50,11 @@ export interface BargeDeps {
 export interface BargeProbe {
   /** False when the platform has no second recogniser to offer. */
   available: boolean;
-  /** Idempotent, synchronous, releases the duck. Safe before the session starts. */
-  stop: () => void;
+  /**
+   * Idempotent, releases the duck, and resolves once the platform's own stop()
+   * has settled, so the next listen cannot start on top of a live session.
+   */
+  stop: () => Promise<void>;
   /** Best transcript heard, resolving on stop or on the platform's final. */
   done: Promise<string>;
 }
@@ -130,10 +134,10 @@ function platformDeps(): BargeDeps | null {
         );
         return {
           stop: () => {
-            if (stopped) return;
+            if (stopped) return Promise.resolve();
             stopped = true;
-            void SpeechRecognition.stop().catch(() => undefined);
             removeAll();
+            return SpeechRecognition.stop().catch(() => undefined);
           },
         };
       },
@@ -175,13 +179,14 @@ function platformDeps(): BargeDeps | null {
       }
       return {
         stop: () => {
-          if (stopped) return;
+          if (stopped) return Promise.resolve();
           stopped = true;
           try {
             rec.abort();
           } catch {
             // already gone
           }
+          return Promise.resolve();
         },
       };
     },
@@ -204,7 +209,7 @@ export function startBargeProbe(opts: BargeProbeOptions): BargeProbe {
   });
 
   if (!deps) {
-    return { available: false, stop: () => {}, done: Promise.resolve('') };
+    return { available: false, stop: () => Promise.resolve(), done: Promise.resolve('') };
   }
 
   const finish = (text: string) => {
@@ -217,14 +222,18 @@ export function startBargeProbe(opts: BargeProbeOptions): BargeProbe {
     resolveDone(text);
   };
 
-  const stop = () => {
-    if (settled) return;
+  const stop = (): Promise<void> => {
+    if (settled) return Promise.resolve();
+    let stopping: void | Promise<void> = undefined;
     try {
-      session?.stop();
+      stopping = session?.stop();
     } catch {
       // nothing to stop
     }
     finish(best);
+    return Promise.resolve(stopping)
+      .then(() => undefined)
+      .catch(() => undefined);
   };
 
   let unavailable = false;
