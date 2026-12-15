@@ -589,7 +589,9 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
           });
           bargeStop = () => {
             settled = true;
-            probe.stop();
+            // Return the platform's stop(): the loop waits on it before opening
+            // the microphone again, so two live sessions never overlap.
+            return probe.stop();
           };
         } catch (err) {
           log(`barge-in probe threw: ${String(err)}`);
@@ -748,4 +750,4 @@ export function canInterrupt(phase: CallPhase): boolean {
 /** Milliseconds a turn has been in its current phase (for the halo animation key). */
 export function turnKey(phase: CallPhase, heard: string, reply: string): string {
   return `${phase}|${heard.length}|${reply.length}`;
-}
+    }
