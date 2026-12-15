@@ -446,7 +446,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
       <div className="relative shrink-0 h-[236px] overflow-hidden border-b border-slate-200 dark:border-slate-800">
         <div className="absolute inset-0 bg-gradient-to-b from-rose-50/80 via-white/50 to-transparent dark:from-rose-950/45 dark:via-slate-900/50 dark:to-transparent" />
         <div className="absolute inset-0 flex items-center justify-center pt-1">
-          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-[150px] h-[150px]" />
+          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-[150px] h-[150px]" objectClass="object-[50%_20%]" />
         </div>
       </div>
 
