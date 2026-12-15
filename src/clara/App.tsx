@@ -2373,12 +2373,16 @@ export default function App() {
               key={key}
               type="button"
               onClick={() => (tab ? setActiveTab(tab) : action?.())}
-              className={`min-h-[56px] min-w-0 px-0.5 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+              aria-current={active ? 'page' : undefined}
+              className={`relative min-h-[56px] min-w-0 px-0.5 flex flex-col items-center justify-center gap-0.5 transition-colors ${
                 active
                   ? 'text-indigo-600 dark:text-indigo-400'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
+              {active && (
+                <span aria-hidden className="absolute top-0 left-1/2 -translate-x-1/2 h-[3px] w-6 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+              )}
               <Icon className="w-5 h-5" />
               <span className="max-w-full truncate text-[10px] leading-tight font-medium tracking-tight">{label}</span>
             </button>
