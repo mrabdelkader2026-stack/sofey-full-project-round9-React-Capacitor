@@ -5,6 +5,27 @@ import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 let webRec: any = null;
 let nativeListening = false;
 
+/** Why a listening turn failed, in terms the call screen can act on. */
+export type SpeechFailure = 'mic-denied' | 'mic-busy' | 'speech-service' | 'locale' | 'other';
+
+/**
+ * The recogniser's own message, tagged with a short code. Nothing here sends the
+ * user into another app's settings: the call screen decides what to say, and only
+ * after checking what it actually knows about our own microphone access.
+ */
+export class SpeechListenError extends Error {
+  readonly code: SpeechFailure;
+  constructor(code: SpeechFailure, detail: string) {
+    super(detail);
+    this.name = 'SpeechListenError';
+    this.code = code;
+  }
+}
+
+/** How long a held microphone gets to come free before the same locale is tried again. */
+const MIC_RELEASE_MS = 400;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /**
  * Locales to try for one listening turn, in order.
  *
@@ -38,13 +59,13 @@ function looksLikePermissionProblem(message: string): boolean {
 export async function listenOnce(lang = navigator.language || 'en-US'): Promise<string> {
   if (Capacitor.isNativePlatform()) {
     const perm = await SpeechRecognition.requestPermissions();
-    if (perm.speechRecognition !== 'granted') throw new Error('Microphone permission is needed for voice calls. Allow microphone access in Android settings.');
+    if (perm.speechRecognition !== 'granted') throw new SpeechListenError('mic-denied', 'Microphone access for Sofey is off.');
     // Does this phone have a speech service at all? Without this the first start
     // fails with a plugin message that says nothing about the missing service.
     try {
       const availability = await SpeechRecognition.available();
       if (availability && availability.available === false) {
-        throw new Error('This phone has no speech recognition service. Install or enable the Google app (Speech Services), then try again.');
+        throw new SpeechListenError('speech-service', 'This phone has no speech recognition service switched on.');
       }
     } catch (err) {
       if (err instanceof Error && err.message.startsWith('This phone has no speech recognition service')) throw err;
@@ -62,7 +83,26 @@ export async function listenOnce(lang = navigator.language || 'en-US'): Promise<
         const message = err instanceof Error ? err.message : String(err || '');
         if (/abort|cancel|not listening|no recognition/i.test(message)) return '';
         if (looksLikePermissionProblem(message)) {
-          throw new Error(`The phone's speech service refused the microphone (${message}). Open Settings > Apps > Google > Permissions > Microphone and allow it, then try again.`);
+          // Our own microphone permission was granted a moment ago, so a refusal
+          // here usually means the previous recogniser session (or the barge-in
+          // probe) still holds the microphone. Let it go, re-check our own grant,
+          // and give this locale one more start before reporting anything.
+          await sleep(MIC_RELEASE_MS);
+          const now = await SpeechRecognition.checkPermissions().catch(() => ({ speechRecognition: 'granted' }));
+          if (now.speechRecognition !== 'granted') {
+            throw new SpeechListenError('mic-denied', 'Microphone access for Sofey is off.');
+          }
+          try {
+            nativeListening = true;
+            const res = await SpeechRecognition.start({ language: tag, maxResults: 1, partialResults: false, popup: false });
+            return (res?.matches?.[0] || '').trim();
+          } catch (retryErr) {
+            const retryMessage = retryErr instanceof Error ? retryErr.message : String(retryErr || '');
+            if (/abort|cancel|not listening|no recognition/i.test(retryMessage)) return '';
+            throw new SpeechListenError('mic-busy', retryMessage || message);
+          } finally {
+            nativeListening = false;
+          }
         }
         if (/recognition service|service unavailable|not available/i.test(message)) {
           throw new Error('The phone speech-recognition service is unavailable. Enable Google Speech Services or install the language pack for this language.');
