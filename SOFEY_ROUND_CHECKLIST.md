@@ -252,3 +252,22 @@ untested.
   the numbers; only his phone can settle them.
 - Whether ducking to 45% is enough to stop her own voice being transcribed as an interruption
   on a loudspeaker, or whether it needs to go lower on his handset.
+
+## UI round, 15 Dec: Together screen
+
+Done on branch `ui-dec15` (cut from `step1-native-engine`); the palette, the light theme and the
+Talk portrait are untouched.
+
+- Fixed 236 dp stage band above the feed, holding the portrait at 150 dp with a status chip, so
+  three full bubbles fit under it.
+- Compact header: 32 dp avatar, one-line name, one status line driven by the engine that is
+  actually answering, 44 dp overflow target.
+- Composer: three separate 48 dp targets (attach, field, send) with a 12 px gap.
+- Bubbles at 80 % width, direction decided per run (Arabic `dir="rtl" lang="ar"`, Latin runs in
+  `<bdi dir="ltr">`).
+- Bottom nav: accent bar plus `aria-current` on the active tab; order and names unchanged
+  (Together, Talk, Her, Routines, Engine).
+- Primitives behind it: `StatusDot`, `Waveform`, `TypingBubble`, `AutoText`, `BubbleText`, and the
+  `sf-*` class layer with his colours as tokens.
+
+Still to do in this round: Her, Routines, Engine.
