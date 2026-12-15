@@ -43,16 +43,28 @@ const LABEL: Record<Phase, string> = {
 export function plainCallError(detail?: string): string {
   const raw = (detail || '').trim();
   if (!raw) return 'The call stopped without a reason. Tap Try again.';
-  if (/insufficient permissions/i.test(raw)) {
-    return `The phone's speech service refused the microphone (the phone said "${raw}"). Open Settings > Apps > Google > Permissions > Microphone, allow it, then tap Try again.`;
+  // listenOnce tags its failures with a short code. Anything else is the
+  // platform's own text, shown once and never wrapped in our words again, so the
+  // same instruction can never appear twice inside its own quotation.
+  const coded = /^(mic-denied|mic-busy|speech-service|locale|other)\b\s*/i.exec(raw);
+  const code = coded ? coded[1].toLowerCase() : '';
+  const rest = coded ? raw.slice(coded[0].length).trim() : raw;
+  if (code === 'mic-denied') {
+    return 'Sofey is not allowed to use the microphone. Allow the microphone for Sofey in Android settings, then tap Try again.';
   }
-  if (/didn't understand|no speech input/i.test(raw)) {
-    return `The phone's speech service did not catch anything (the phone said "${raw}"). Tap Try again and start speaking right after you tap.`;
+  if (code === 'mic-busy') {
+    return 'The phone was still using its microphone for something else. Tap Try again.';
   }
-  if (/recognition service|not available|unavailable/i.test(raw)) {
-    return `${raw} Install or enable the Google app (Speech Services) on this phone, then tap Try again.`;
+  if (code === 'speech-service') {
+    return 'This phone has no speech recognition service switched on. Turn on the Google app (Speech Services), then tap Try again.';
   }
-  return raw;
+  if (/didn't understand|no speech input|no match/i.test(rest)) {
+    return 'Sofey did not catch that. Tap Try again and start speaking right after you tap.';
+  }
+  if (/insufficient permissions|permission/i.test(rest)) {
+    return 'The phone refused the microphone just now. Tap Try again.';
+  }
+  return rest || 'The call stopped without a reason. Tap Try again.';
 }
 
 const LISTEN_TIMEOUT_MS = 12000;
@@ -716,4 +728,3 @@ export const OfflineVoiceCall: React.FC<{
     </div>
   );
 };
-
