@@ -442,7 +442,9 @@ export async function loadBrain(id: string, onProgress?: (fraction: number) => v
         engine = 'native';
         nativeFailure = null;
         loadedId = id;
-        saveBrainPrefs({ ...loadBrainPrefs(), modelId: id });
+        // autoLoad: true is what brings the tier back after a restart. Without
+        // it the app reopened with no engine and the card showed a half state.
+        saveBrainPrefs({ ...loadBrainPrefs(), modelId: id, autoLoad: true });
         return;
       } catch (error) {
         // Fall through to WebAssembly on the same tier. The file on disk is kept.
