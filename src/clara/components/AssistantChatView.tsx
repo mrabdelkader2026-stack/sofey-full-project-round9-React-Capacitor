@@ -4,6 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 import { toMediaSpeaker } from '../lib/audioOut';
 import { withRecognizer } from '../lib/handsFree';
+import { BubbleText, TypingBubble } from './primitives';
 import { beginListening, reduceVoice, type VoicePhase } from '../lib/voicePhase';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -442,7 +443,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
 
       {/* Scrollable Feed - stage 8: soft gradient + her avatar faintly behind the chat */}
       <div className="relative flex-1 min-h-0 flex flex-col bg-gradient-to-b from-rose-50/50 via-transparent to-indigo-50/40 dark:from-rose-950/25 dark:via-transparent dark:to-indigo-950/20">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
+      <div ref={scrollRef} role="log" aria-live="polite" aria-relevant="additions text" className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
         {memoryHighlight && (
           <button
             type="button"
@@ -486,7 +487,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                     : 'bg-slate-100 dark:bg-slate-800/90 text-slate-900 dark:text-slate-100'
                 }`}
               >
-                <p dir="auto" className="whitespace-pre-wrap break-words text-start">{msg.text}</p>
+                <BubbleText text={msg.text} className="break-words text-start" />
 
                 {msg.actionSummaries && msg.actionSummaries.length > 0 && (
                   <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/80 space-y-1 text-xs text-slate-600 dark:text-slate-300">
@@ -675,17 +676,18 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
           </div>
         )}
 
-        {(sending || activityLoading || transcribing) && (
-          <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 px-1">
-            <span>
-              {transcribing
-                ? 'Transcribing voice command...'
-                : activityLoading
-                  ? 'Preparing activity...'
-                  : `${profile.name} is thinking...`}
-            </span>
-          </div>
-        )}
+        {(sending || activityLoading || transcribing) &&
+          (transcribing || activityLoading ? (
+            <div
+              className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 px-1"
+              role="status"
+              aria-live="polite"
+            >
+              <span>{transcribing ? 'Transcribing voice command...' : 'Preparing activity...'}</span>
+            </div>
+          ) : (
+            <TypingBubble label={`${profile.name} is thinking`} />
+          ))}
       </div>
       </div>
 
