@@ -11,6 +11,7 @@ import { setSpeaking } from '../lib/looks';
 import { holdHandsFree, handsFreeParked } from '../lib/handsFree';
 import { canInterrupt, runCallLoop, type CallLoopHandle } from '../lib/callLoop';
 import { isLikelyEcho, startBargeProbe } from '../lib/bargeIn';
+import { AutoText, Waveform } from './primitives';
 import { resetAudioFocus } from '../lib/audioFocus';
 import {
   describeTiming,
@@ -594,6 +595,7 @@ export const OfflineVoiceCall: React.FC<{
             <span className="w-2 h-2 rounded-full" style={{ background: stateColor }} />
             {timer} · {stateLabel}
           </span>
+          <Waveform active={phase === 'speaking' || phase === 'listening'} label={phase === 'speaking' ? 'Sofey is speaking' : 'Listening'} />
         </div>
         <button type="button" onClick={() => { setTimingLine(describeTiming()); setSheetOpen(true); }} aria-label="Call settings" className="w-11 h-11 rounded-full grid place-items-center bg-white/10 border border-white/10">
           <Settings className="w-5 h-5" />
@@ -644,12 +646,12 @@ export const OfflineVoiceCall: React.FC<{
           </div>
         )}
         {!paused && showCaptions && (
-          <div className="rounded-[24px] bg-white/10 border border-white/10 backdrop-blur-md px-4 py-3">
+          <div className="rounded-[24px] bg-white/10 border border-white/10 backdrop-blur-md px-4 py-3" role="log" aria-live="polite" aria-atomic="true">
             <div className="overflow-hidden space-y-1.5" style={{ maxHeight: 112, WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 18px)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 18px)' }}>
               {capText ? (
                 <>
                   <p className="text-[10px] uppercase tracking-wide text-slate-400">{capWho}</p>
-                  <p dir="auto" lang={isAr ? 'ar' : undefined} className={`text-[15px] leading-snug ${isAr ? 'text-amber-100/90' : 'text-white'}`}>{capText}</p>
+                  <AutoText as="p" text={capText} className={`text-[15px] leading-snug ${isAr ? 'text-amber-100/90' : 'text-white'}`} />
                 </>
               ) : (
                 <p className="text-xs text-slate-400 text-center py-3">Captions appear here as you talk.</p>
