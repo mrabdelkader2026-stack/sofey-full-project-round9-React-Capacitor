@@ -430,7 +430,16 @@ html[dir="rtl"] :is(p, span, label, button, li, h1, h2, h3, h4, td, th, div) {
 /* message text: each run carries its own direction, so no bidi guessing */
 .sf-bubble__text { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .sf-bubble__text bdi, .sf-bubble__text span[dir='rtl'] { unicode-bidi: isolate; }
-.sf-bubble__gloss { display: block; margin-top: var(--sf-space-1); font-size: var(--sf-text-sm); color: var(--sf-ink-soft); }
+.sf-bubble--out .sf-bubble__gloss { color: rgba(255, 255, 255, 0.88); }
+.sf-bubble__gloss {
+  display: block;
+  margin-top: var(--sf-space-1);
+  font-size: var(--sf-text-sm);
+  color: var(--sf-ink-soft);
+  /* The gloss follows the message's own direction: under an Arabic line it sits
+     on the same right edge as the Arabic, under an English line on the left. */
+  text-align: start;
+}
 
 /* typing indicator */
 .sf-typing-bubble { display: inline-flex; align-items: center; padding: var(--sf-space-2) var(--sf-space-3); }
