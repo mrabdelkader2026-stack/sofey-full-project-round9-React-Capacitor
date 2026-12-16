@@ -6,6 +6,7 @@ import { getLookId } from '../lib/looks';
 const originalHaloMask = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="941" height="1672" preserveAspectRatio="none"><path fill="white" fill-rule="evenodd" d="M 0 0 H 100 V 100 H 0 Z M 44 2.4 C 36 2.8 29 5.8 24 9.8 C 18 15 17 20 16.5 25.5 C 16 32 15 37 12.5 43 C 11.8 46 9.2 48.8 7.2 52 C 5.2 56 7 65 6.5 74 C 5.8 82 7.4 90 9 100 H 98 C 95.5 95 94 91 91 86 C 89 78 90.2 69 91.5 62 C 92.7 54 89.3 48 84 45.3 C 80 43.7 77 43 75.2 41.4 C 76.8 36 72 32 72 28 C 72.8 21 70.8 16 66.9 11 C 63.5 6 55.7 2.2 44 2.4 Z"/></svg>')}")`;
 import { Capacitor } from '@capacitor/core';
 import { ensureMicPermission, listenOnce, stopListening } from '../lib/listenOnce';
+import { checkRecognitionSupport, describeRecognitionSupport } from '../lib/recognitionSupport';
 import { speakOnDevice, stopDeviceSpeech } from '../lib/deviceSpeech';
 import { splitForTts } from '../lib/speechText';
 import { setSpeaking } from '../lib/looks';
@@ -316,6 +317,17 @@ export const OfflineVoiceCall: React.FC<{
         if (cancelled) return;
         if (!granted) {
           setError('mic-denied Microphone access for Sofey is off. Allow the microphone for Sofey in Android settings, then tap Try again.');
+          setPhase('error');
+          return;
+        }
+        // Ask the phone whether it can recognise this language at all, instead of
+        // starting the call and inferring it from three empty turns. Android 13+ only;
+        // anywhere else this returns null and the in-call detection still applies.
+        const support = await checkRecognitionSupport(languageRef.current);
+        if (cancelled) return;
+        if (support) setLastRecognizerError(describeRecognitionSupport(support));
+        if (support && support.supported === false) {
+          setLangStuck({ detail: describeRecognitionSupport(support) });
           setPhase('error');
           return;
         }
