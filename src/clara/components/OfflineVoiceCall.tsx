@@ -677,7 +677,11 @@ export const OfflineVoiceCall: React.FC<{
           <div role="alertdialog" aria-label="This phone cannot hear this language" className="rounded-2xl bg-amber-950/90 border border-amber-700 px-3.5 py-3 text-xs text-amber-100">
             <p className="font-semibold text-[13px] text-amber-50">She cannot hear you in this language on the phone's own recogniser</p>
             <p className="mt-1 text-amber-200/90">Three listening turns in a row came back with nothing it could match. The waveform and the badge only show that a turn is open, not that the microphone is being understood.</p>
-            {langStuck.detail && <p className="mt-1 text-[11px] text-amber-300/80 break-words">Recogniser said: {langStuck.detail}</p>}
+            {langStuck.detail && (
+              <p className="mt-1 text-[11px] text-amber-300/80 break-words">
+                Recogniser said: {langStuck.detail.replace(/^no-match\s*/i, '') || langStuck.detail}
+              </p>
+            )}
             <div className="mt-2.5 flex flex-col gap-2">
               <button
                 type="button"
