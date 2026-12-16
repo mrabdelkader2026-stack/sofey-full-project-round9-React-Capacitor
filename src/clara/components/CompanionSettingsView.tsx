@@ -26,6 +26,7 @@ import {
   VoiceStylePreset,
   VoiceTone,
 } from '../types';
+import { setLookId } from '../lib/looks';
 import { AvatarPortrait } from './AvatarPortrait';
 import { MultiVoiceBriefingCard } from './MultiVoiceBriefingCard';
 import { GeminiKeyCard } from './GeminiKeyCard';
@@ -78,6 +79,9 @@ export const CompanionSettingsView: React.FC<CompanionSettingsViewProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
+        // The photo he just chose is the face: clear the app-wide look, or every
+        // portrait keeps showing the older look instead of this photo.
+        setLookId('photo');
         onUpdateProfile({ customAvatarDataUrl: reader.result, avatarId: 'custom' });
       }
     };
@@ -177,19 +181,49 @@ export const CompanionSettingsView: React.FC<CompanionSettingsViewProps> = ({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {profile.customAvatarDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLookId('photo');
+                      onUpdateProfile({ avatarId: 'custom' });
+                    }}
+                    className={`rounded-2xl border p-2.5 text-left transition-colors ${
+                      profile.avatarId === 'custom'
+                        ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <img
+                      src={profile.customAvatarDataUrl}
+                      alt="Your uploaded portrait"
+                      className="w-full aspect-square rounded-xl object-cover border border-slate-200 dark:border-slate-800"
+                    />
+                    <p className="mt-2 text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      Your photo
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      What you uploaded
+                    </p>
+                  </button>
+                )}
                 {AVATAR_OPTIONS.map((option) => {
                   const selected = profile.avatarId === option.id;
                   return (
                     <button
                       key={option.id}
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        // Picking a bundled face is a real choice: clear the app-wide
+                        // look, or every screen keeps showing the last look and the tap
+                        // looks like it did nothing.
+                        setLookId('photo');
                         onUpdateProfile({
                           avatarId: option.id,
                           customAvatarDataUrl: null,
                           name: option.label,
-                        })
-                      }
+                        });
+                      }}
                       className={`rounded-2xl border p-2.5 text-left transition-colors ${
                         selected
                           ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40'
@@ -201,6 +235,7 @@ export const CompanionSettingsView: React.FC<CompanionSettingsViewProps> = ({
                         name={option.label}
                         sizeClass="w-full aspect-square"
                         roundedClass="rounded-xl"
+                        ignoreLook
                       />
                       <p className="mt-2 text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {option.label}

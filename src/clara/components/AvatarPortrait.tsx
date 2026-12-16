@@ -18,6 +18,12 @@ interface AvatarPortraitProps {
    * crop, so no other screen changes.
    */
   objectClass?: string;
+  /**
+   * Show exactly the portrait handed in, ignoring the one app-wide "look".
+   * A grid that lists several faces must do this, otherwise every card shows the
+   * same active look and the grid stops being a choice.
+   */
+  ignoreLook?: boolean;
 }
 
 export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
@@ -26,12 +32,13 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
   sizeClass = 'w-11 h-11',
   roundedClass = 'rounded-full',
   objectClass = '',
+  ignoreLook = false,
 }) => {
   const [failed, setFailed] = useState(false);
   const lookId = useLookId();
   const expression = useExpression();
   const customs = useCustomLooks();
-  const custom = isCustomLook(lookId) ? customs.find((l) => l.id === lookId) : undefined;
+  const custom = !ignoreLook && isCustomLook(lookId) ? customs.find((l) => l.id === lookId) : undefined;
 
   if (custom) {
     return (
@@ -43,7 +50,7 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
     );
   }
 
-  if (isVideoLook(lookId)) {
+  if (!ignoreLook && isVideoLook(lookId)) {
     return (
       <AnimatedFace
         lookId={lookId}
