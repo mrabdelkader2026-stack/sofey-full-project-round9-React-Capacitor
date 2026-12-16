@@ -1,7 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { getLookId, introEnabled } from '../lib/looks';
-import { isCustomLook } from '../lib/customLooks';
-import { AvatarPortrait } from './AvatarPortrait';
+import { introEnabled } from '../lib/looks';
 
 let shownThisLaunch = false;
 
@@ -26,13 +24,6 @@ export const IntroSplash: React.FC<{ name: string; avatarSrc?: string | null; on
 
   if (!show) return null;
   const still = avatarSrc || `${base}brand/logo.jpg`;
-  // The bundled clip is her shipped face. Once he has chosen a picture of his own,
-  // the opening screen shows that picture instead, so the splash and every other
-  // portrait in the app are the same face.
-  const [ownPicture] = useState(
-    () => isCustomLook(getLookId()) || Boolean(avatarSrc && avatarSrc.startsWith('data:')),
-  );
-  const showClip = !videoFailed && !ownPicture;
   return (
     <div
       className={`fixed inset-0 z-[100] bg-black overflow-hidden ${leaving ? 'clara-intro-fade' : ''}`}
@@ -40,7 +31,7 @@ export const IntroSplash: React.FC<{ name: string; avatarSrc?: string | null; on
       role="dialog"
       aria-label={`${name} intro. Tap to start`}
     >
-      {showClip ? (
+      {!videoFailed ? (
         <video
           src={`${base}brand/intro-sofey.mp4`}
           poster={`${base}brand/intro-sofey-poster.jpg`}
@@ -54,19 +45,7 @@ export const IntroSplash: React.FC<{ name: string; avatarSrc?: string | null; on
         />
       ) : (
         <>
-          {ownPicture ? (
-            <div className="absolute inset-0 sofey-breathe">
-              <AvatarPortrait
-                src={avatarSrc ?? null}
-                name={name}
-                sizeClass="w-full h-full"
-                roundedClass="rounded-none"
-                objectClass="object-[50%_20%]"
-              />
-            </div>
-          ) : (
-            <img src={still} alt="" className="absolute inset-0 w-full h-full object-cover object-[50%_20%] sofey-breathe" />
-          )}
+          <img src={still} alt="" className="absolute inset-0 w-full h-full object-cover object-[50%_20%] sofey-breathe" />
           <div className="absolute inset-0 sofey-glow bg-[radial-gradient(ellipse_at_50%_35%,rgba(255,200,120,0.35),transparent_60%)]" />
         </>
       )}
