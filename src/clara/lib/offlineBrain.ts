@@ -311,7 +311,7 @@ async function loadNativeFromPath(path: string, onProgress?: (fraction: number) 
     model: path,
     n_ctx: contextForDevice(),
     n_threads: threadCount,
-    n_batch: 64,
+    n_batch: 128,
     n_gpu_layers: 0,
     use_mmap: true,
     use_mlock: false,
@@ -553,7 +553,7 @@ export async function loadImportedBrain(id: string, onProgress?: (fraction: numb
           model: record.nativePath,
           n_ctx: contextSize,
           n_threads: threadCount,
-          n_batch: 64,
+          n_batch: 128,
           n_gpu_layers: 0,
           use_mmap: true,
           use_mlock: false,
@@ -652,6 +652,9 @@ export interface BrainOptions {
 
 /** Removes hidden reasoning blocks that some models (Qwen 3/3.5) emit. */
 export function stripThinking(t: string) {
+  // Called on every token, so the common case must be cheap: a model that never emits a
+  // reasoning block pays one substring scan, not a regex over the whole reply so far.
+  if (!t.includes('<think')) return t.replace(/^\s+/, '');
   let out = t.replace(/<think>[\s\S]*?<\/think>/g, '');
   const open = out.indexOf('<think>');
   if (open >= 0) out = out.slice(0, open);

@@ -189,6 +189,12 @@ function nowTimeLabel(): string {
   return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+/** How long the on-device model gets before the app says something is wrong.
+ *  A 0.5B model answers in a few seconds; a 2B one on a slow phone can take half a
+ *  minute, so the hint comes early and the ceiling is generous. */
+const BRAIN_FIRST_TOKEN_MS = 12000;
+const BRAIN_CEILING_MS = 180000;
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('assistant');
   // Stage 8: ambient screensaver (full-screen avatar, clock, gestures).
@@ -228,6 +234,12 @@ export default function App() {
   const [offlineQueue, setOfflineQueue] = useState<string[]>(() => loadOfflineQueue());
   const [memoryBusy, setMemoryBusy] = useState(false);
   const memoryBusyRef = useRef(false);
+  /** True while an on-device generation is streaming. Keeps the per-token UI cheap,
+   *  and stops a background job from queueing in front of a turn he is waiting for. */
+  const streamingRef = useRef(false);
+  const messageSaveTimerRef = useRef<number | null>(null);
+  /** The background summary's generation, so a user turn can cancel it. */
+  const backgroundBrainRef = useRef<AbortController | null>(null);
   const [darkMode, setDarkMode] = useState<boolean>(() =>
     readStoredList(STORAGE_KEYS.darkMode, false)
   );
@@ -377,8 +389,32 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.activity, JSON.stringify(activityEntries));
   }, [activityEntries]);
+  // Messages used to be stringified and written to localStorage on every change of
+  // `messages`, which during a reply is every token: a synchronous JSON write on the
+  // same thread that receives the tokens. While a reply streams it now writes at most
+  // once a second, and immediately whenever the thread is not streaming.
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.messages, JSON.stringify(messages.slice(-40)));
+    if (streamingRef.current) {
+      if (messageSaveTimerRef.current !== null) return;
+      messageSaveTimerRef.current = window.setTimeout(() => {
+        messageSaveTimerRef.current = null;
+        try {
+          localStorage.setItem(STORAGE_KEYS.messages, JSON.stringify(messages.slice(-40)));
+        } catch {
+          // storage full: the in-memory thread is still correct
+        }
+      }, 1000);
+      return;
+    }
+    if (messageSaveTimerRef.current !== null) {
+      window.clearTimeout(messageSaveTimerRef.current);
+      messageSaveTimerRef.current = null;
+    }
+    try {
+      localStorage.setItem(STORAGE_KEYS.messages, JSON.stringify(messages.slice(-40)));
+    } catch {
+      // storage full: the in-memory thread is still correct
+    }
   }, [messages]);
   useEffect(() => saveBond(bond), [bond]);
   useEffect(() => saveRhythm(rhythm), [rhythm]);
@@ -747,13 +783,17 @@ export default function App() {
   // only once speech has finished so it never stalls a reply mid-sentence.
   const localSummaryAttemptRef = useRef(0);
   useEffect(() => {
-    if (!memory.enabled || !brainReady() || sending || playingMessageId || memoryBusyRef.current) return;
+    // Never start a summary while a turn is in flight: it would queue in front of the
+    // next message on the one llama context.
+    if (!memory.enabled || !brainReady() || sending || playingMessageId || memoryBusyRef.current || streamingRef.current) return;
     if (!messages.length || localSummaryAttemptRef.current === messages.length) return;
     const fresh = unprocessed(messages, memory).filter((m) => m.text && !m.id.startsWith('welcome'));
     if (fresh.length < 20) return;
     localSummaryAttemptRef.current = messages.length;
     memoryBusyRef.current = true;
     setMemoryBusy(true);
+    const controller = new AbortController();
+    backgroundBrainRef.current = controller;
     void (async () => {
       try {
         const convo = fresh
@@ -769,7 +809,7 @@ export default function App() {
             },
           ],
           undefined,
-          undefined,
+          controller.signal,
           { maxTokens: 220, temperature: 0.3, turns: 1 }
         );
         const summary = stripThinking(out || '').trim();
@@ -785,6 +825,7 @@ export default function App() {
       } catch {
         // local summary is best-effort; the next batch retries
       } finally {
+        if (backgroundBrainRef.current === controller) backgroundBrainRef.current = null;
         memoryBusyRef.current = false;
         setMemoryBusy(false);
       }
@@ -1145,10 +1186,24 @@ export default function App() {
       // turn, otherwise the first message after opening the app gets the scripted
       // fallback even though the model is sitting right there.
       if (!brainReady()) {
+        // The model can still be loading from this launch. Say so in the thread after a
+        // moment rather than leaving him with a silent wait and no explanation.
+        const loadId = `a-load-${Date.now()}`;
+        let shown = false;
+        const loadHint = window.setTimeout(() => {
+          shown = true;
+          setMessages((prev) => [
+            ...prev,
+            { id: loadId, role: 'assistant', text: 'Loading the on-device model…', timestamp: nowTimeLabel() },
+          ]);
+        }, 400);
         try {
           await autoLoadBrain();
         } catch {
           // Reported through the fallback text below; the app must not stall here.
+        } finally {
+          window.clearTimeout(loadHint);
+          if (shown) setMessages((prev) => prev.filter((m) => m.id !== loadId));
         }
       }
       // Work requests ("summarize: ...", "translate to French: ...", "write an email ...")
@@ -1184,9 +1239,15 @@ export default function App() {
         const id = `a-brain-${Date.now()}`;
         setMessages((prev) => [...prev, { id, role: 'assistant', text: '...', timestamp: nowTimeLabel() }]);
         try {
+          // Every on-device turn re-reads its whole prompt (this binding has no
+          // cache_prompt), so the history is the most expensive part of the wait.
+          // Six turns instead of eight, and a cap on each one's length.
           const history = (options?.skipUserAppend ? messages.slice(0, -1) : messages)
-            .slice(-8)
-            .map((m) => ({ role: m.role === 'user' ? ('user' as const) : ('assistant' as const), content: m.text }));
+            .slice(-6)
+            .map((m) => ({
+              role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
+              content: m.text.slice(0, 400),
+            }));
           const herMood = herMoodToday();
           const role =
             mode === 'girlfriend' || mode === 'adaptive'
@@ -1232,27 +1293,91 @@ export default function App() {
           // is still generating the rest. `onSentence` is absent in plain chat.
           const stream = options?.onSentence ? createSentenceStream(options.onSentence) : null;
           let shownLen = 0;
-          const out = await brainReply(
-            system,
-            [...history, { role: 'user', content: text }],
-            (soFar) => {
-              if (!stream) {
-                // Plain chat: live typing, one state update per token, as before.
-                setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: soFar } : m)));
-                return;
-              }
-              // Streaming call: React state updates once per finished sentence, not
-              // per token. The tokens themselves go straight to the speaker.
-              options?.onToken?.();
-              if (soFar.length > shownLen) {
-                const emitted = stream.push(soFar.slice(shownLen));
-                shownLen = soFar.length;
-                if (emitted) setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: soFar } : m)));
-              }
-            },
-            undefined,
-            genOptions(profile, mode)
-          );
+          // A stalled on-device turn used to sit on "..." for ever: no ceiling, no
+          // abort, no message. That is exactly what reads as "she is waiting for
+          // something". Two timers now: a hint if the first token never arrives, and
+          // a hard ceiling that aborts the generation and says what happened.
+          // A background summary on the same context must not make him wait for it.
+          backgroundBrainRef.current?.abort();
+          backgroundBrainRef.current = null;
+          streamingRef.current = true;
+          const controller = new AbortController();
+          let firstTokenSeen = false;
+          // Honest progress: the model really is computing, and on a phone that can
+          // take tens of seconds. Say how long it has been instead of a bare "...".
+          const startedAt = Date.now();
+          const tick = () => {
+            if (firstTokenSeen) return;
+            const secs = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+            setMessages((prev) =>
+              prev.map((m) => (m.id === id ? { ...m, text: `Thinking on this phone… ${secs}s` } : m)),
+            );
+          };
+          const hintTimer = window.setTimeout(tick, BRAIN_FIRST_TOKEN_MS);
+          const progressTimer = window.setInterval(tick, 5000);
+          // One paint per frame instead of one React render per token: the whole app
+          // was re-rendering dozens of times a second while the model streamed.
+          let pendingText: string | null = null;
+          let paintRaf: number | null = null;
+          const paint = (shown: string) => {
+            pendingText = shown;
+            if (paintRaf !== null) return;
+            paintRaf = window.requestAnimationFrame(() => {
+              paintRaf = null;
+              const next = pendingText;
+              pendingText = null;
+              if (next === null) return;
+              setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: next } : m)));
+            });
+          };
+          const baseGen = genOptions(profile, mode);
+          // A two-word message does not need a 250-token answer. Shorter generation is
+          // the wait he actually feels. Work mode keeps its full budget.
+          const gen = mode === 'assistant' || text.trim().length > 24
+            ? baseGen
+            : { ...baseGen, maxTokens: Math.min(baseGen.maxTokens, 110) };
+          let ceilingTimer: number | undefined;
+          const ceiling = new Promise<never>((_, reject) => {
+            ceilingTimer = window.setTimeout(() => {
+              controller.abort();
+              reject(new Error('on-device-timeout'));
+            }, BRAIN_CEILING_MS);
+          });
+          let out = '';
+          try {
+            const generation = brainReply(
+              system,
+              [...history, { role: 'user', content: text }],
+              (soFar) => {
+                firstTokenSeen = true;
+                if (!stream) {
+                  // Plain chat: live typing, coalesced to one paint per frame.
+                  paint(soFar);
+                  return;
+                }
+                // Streaming call: React state updates once per finished sentence, not
+                // per token. The tokens themselves go straight to the speaker.
+                options?.onToken?.();
+                if (soFar.length > shownLen) {
+                  const emitted = stream.push(soFar.slice(shownLen));
+                  shownLen = soFar.length;
+                  if (emitted) setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: soFar } : m)));
+                }
+              },
+              controller.signal,
+              gen
+            );
+            // Abandoned on a timeout: the generation may still be running, and its
+            // rejection must never surface as an unhandled one.
+            generation.catch(() => undefined);
+            out = await Promise.race([generation, ceiling]);
+          } finally {
+            streamingRef.current = false;
+            window.clearTimeout(hintTimer);
+            window.clearInterval(progressTimer);
+            if (paintRaf !== null) window.cancelAnimationFrame(paintRaf);
+            if (ceilingTimer !== undefined) window.clearTimeout(ceilingTimer);
+          }
           stream?.end();
           const final = (out || '').trim();
           if (!final) {
@@ -1271,6 +1396,15 @@ export default function App() {
           // A failed on-device turn used to disappear without a trace, which read
           // as the model silently refusing. Show the real reason instead.
           const reason = err instanceof Error ? err.message : String(err || '');
+          if (reason === 'on-device-timeout') {
+            // Say it in the thread, where he is looking, not only in a strip.
+            const slow = `The on-device model did not answer in ${Math.round(BRAIN_CEILING_MS / 1000)} seconds, so I stopped it. The model is still loaded: a shorter message usually gets an answer, or switch the engine to Online in the header.`;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === id ? { ...m, text: slow, actionSummaries: ['On-device AI · no answer in time'] } : m)),
+            );
+            setChatError(slow);
+            return slow;
+          }
           setMessages((prev) => prev.filter((m) => m.id !== id));
           setChatError(
             `The on-device model could not answer: ${reason || 'it stopped without reporting a reason'}. The model is still loaded, so try again, or reload it in the Her tab.`,
