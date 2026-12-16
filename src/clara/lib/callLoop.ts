@@ -157,6 +157,12 @@ export function isRetryableListenError(err: unknown): boolean {
   return false; // unknown error text: do not spin forever
 }
 
+/** The recogniser ran and matched nothing. Only listenOnce's own tag counts:
+ *  a raw "no match" string is still the old silence path, so nothing else changes. */
+export function isNoMatch(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { code?: unknown }).code === 'no-match');
+}
+
 /** Silence is normal. This is the "nobody said anything" case. */
 export function isSilence(err: unknown): boolean {
   const s = errorText(err).toLowerCase().replace(/[\s_-]+/g, ' ');
@@ -212,6 +218,13 @@ export interface CallLoopDeps {
   onReply?: (text: string) => void;
   /** Called when N consecutive empty turns happened (component shows its nudge). */
   onSilence?: (consecutive: number) => void;
+  /**
+   * Called when the recogniser opened and matched nothing (listenOnce code
+   * 'no-match'), which is a different failure from a quiet room. Counted
+   * separately so a recogniser that cannot do the language cannot hide behind
+   * the silence nudge forever.
+   */
+  onNoMatch?: (consecutive: number, detail: string) => void;
 
   /** Max chars per TTS chunk. Component passes 220 today. */
   maxChunk?: number;
@@ -366,6 +379,7 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
   const listenTurn = async (): Promise<{ kind: 'text'; text: string } | { kind: 'stop' }> => {
     let attempt = 0;
     let consecutiveSilence = 0;
+    let consecutiveNoMatch = 0;
 
     for (;;) {
       if (stopped) return { kind: 'stop' };
@@ -397,6 +411,17 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
         transcript = await deps.listen();
       } catch (err) {
         if (stopped) return { kind: 'stop' };
+
+        // The recogniser ran and matched nothing. Counted apart from silence:
+        // a phone with no model for this language answers every turn this way.
+        if (isNoMatch(err)) {
+          consecutiveNoMatch += 1;
+          consecutiveSilence = 0;
+          deps.onNoMatch?.(consecutiveNoMatch, errorText(err));
+          send({ type: 'silence' });
+          attempt = 0;
+          continue;
+        }
 
         // Nothing was said: normal, keep the loop alive, nudge after 3. Checked
         // before the fatal list, because "nothing heard" must never end a call.
@@ -436,6 +461,7 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
         continue;
       }
 
+      consecutiveNoMatch = 0;
       if (!send({ type: 'heard', text })) return { kind: 'stop' };
       deps.onHeard?.(text);
       return { kind: 'text', text };

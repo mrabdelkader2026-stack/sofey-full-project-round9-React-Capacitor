@@ -6,7 +6,7 @@ let webRec: any = null;
 let nativeListening = false;
 
 /** Why a listening turn failed, in terms the call screen can act on. */
-export type SpeechFailure = 'mic-denied' | 'mic-busy' | 'speech-service' | 'locale' | 'other';
+export type SpeechFailure = 'mic-denied' | 'mic-busy' | 'speech-service' | 'locale' | 'no-match' | 'other';
 
 /**
  * The recogniser's own message, tagged with a short code. Nothing here sends the
@@ -49,6 +49,16 @@ export function listenLocaleChain(requested: string): string[] {
 /** Errors that mean "this locale did not work", so the next locale is worth trying. */
 function looksLikeLocaleProblem(message: string): boolean {
   return /didn't understand|language|not supported|unsupported|not available|notavailable/i.test(message);
+}
+
+/** The recogniser opened and came back with nothing it could match.
+ *  This is NOT a quiet room: a recogniser with no model for the language answers
+ *  every turn this way, and calling that "silence" is how a dead mic looks alive. */
+function looksLikeNoMatch(message: string): boolean {
+  // Only the "heard something, matched nothing" case. A quiet room answers with
+  // "no speech input" / a timeout, and that must stay plain silence.
+  if (/no speech input|nothing heard|timeout|speech timeout/i.test(message)) return false;
+  return /no match|didn't understand|did not understand/i.test(message);
 }
 
 /** Errors that are about permission: retrying another locale would only hide the cause. */
@@ -110,7 +120,11 @@ export async function listenOnce(lang = navigator.language || 'en-US'): Promise<
         lastError = err;
         // Only a locale-shaped failure is worth another attempt; anything else
         // (busy, audio, network) is reported as it is.
-        if (!looksLikeLocaleProblem(message) || i === chain.length - 1) throw err;
+        if (!looksLikeLocaleProblem(message) || i === chain.length - 1) {
+          // Tagged so the loop can count it apart from real silence.
+          if (looksLikeNoMatch(message)) throw new SpeechListenError('no-match', message);
+          throw err;
+        }
       } finally {
         nativeListening = false;
       }
@@ -133,6 +147,20 @@ export async function listenOnce(lang = navigator.language || 'en-US'): Promise<
     rec.onend = () => resolve(heard.trim());
     rec.start();
   });
+}
+
+/** Ask for the microphone before a call opens, not inside its first listening turn. */
+export async function ensureMicPermission(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return true;
+  try {
+    const current = await SpeechRecognition.checkPermissions();
+    if (current.speechRecognition === 'granted') return true;
+    const asked = await SpeechRecognition.requestPermissions();
+    return asked.speechRecognition === 'granted';
+  } catch {
+    // A plugin that cannot answer must not block the call; the first turn re-checks.
+    return true;
+  }
 }
 
 export async function stopListening() {

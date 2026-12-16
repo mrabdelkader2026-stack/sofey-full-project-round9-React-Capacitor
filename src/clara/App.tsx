@@ -272,6 +272,9 @@ export default function App() {
 
   // Live Phone Call Modal
   const [callOpen, setCallOpen] = useState(false);
+  // Set when the offline call hands its microphone to the online voice path because
+  // the phone's own recogniser cannot hear the language he is speaking.
+  const [forceOnlineCall, setForceOnlineCall] = useState(false);
   const [liveCallFailed, setLiveCallFailed] = useState(false);
 
   // A call that was open when the app was killed comes back so the conversation is
@@ -2413,7 +2416,8 @@ export default function App() {
       {/* Real-Time Phone Call Conversation Modal (Gemini Live API) */}
       {/* Without the user's own Gemini key, calls run fully on the device. */}
       <OfflineVoiceCall
-        open={callOpen && (!online || !isDirectMode() || !providerKey('google') || liveCallFailed)}
+        open={callOpen && !forceOnlineCall && (!online || !isDirectMode() || !providerKey('google') || liveCallFailed)}
+        onSwitchToOnline={online && isDirectMode() && !!providerKey('google') ? () => setForceOnlineCall(true) : undefined}
         name={profile.name}
         avatarSrc={avatarSrc}
         originalPortrait={profile.avatarId === 'original'}
@@ -2431,7 +2435,7 @@ export default function App() {
         onHangUp={handleHangUpCall}
       />
       <LivePhoneCallModal
-        open={callOpen && online && isDirectMode() && !!providerKey('google') && !liveCallFailed}
+        open={callOpen && (forceOnlineCall || (online && isDirectMode() && !!providerKey('google') && !liveCallFailed))}
         onUnavailable={() => setLiveCallFailed(true)}
         originalPortrait={profile.avatarId === 'original'}
         profile={profile}

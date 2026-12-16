@@ -4,7 +4,8 @@ import { AvatarPortrait } from './AvatarPortrait';
 import { getLookId } from '../lib/looks';
 
 const originalHaloMask = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="941" height="1672" preserveAspectRatio="none"><path fill="white" fill-rule="evenodd" d="M 0 0 H 100 V 100 H 0 Z M 44 2.4 C 36 2.8 29 5.8 24 9.8 C 18 15 17 20 16.5 25.5 C 16 32 15 37 12.5 43 C 11.8 46 9.2 48.8 7.2 52 C 5.2 56 7 65 6.5 74 C 5.8 82 7.4 90 9 100 H 98 C 95.5 95 94 91 91 86 C 89 78 90.2 69 91.5 62 C 92.7 54 89.3 48 84 45.3 C 80 43.7 77 43 75.2 41.4 C 76.8 36 72 32 72 28 C 72.8 21 70.8 16 66.9 11 C 63.5 6 55.7 2.2 44 2.4 Z"/></svg>')}")`;
-import { listenOnce, stopListening } from '../lib/listenOnce';
+import { Capacitor } from '@capacitor/core';
+import { ensureMicPermission, listenOnce, stopListening } from '../lib/listenOnce';
 import { speakOnDevice, stopDeviceSpeech } from '../lib/deviceSpeech';
 import { splitForTts } from '../lib/speechText';
 import { setSpeaking } from '../lib/looks';
@@ -122,7 +123,13 @@ export const OfflineVoiceCall: React.FC<{
     opts: { onSentence: (sentence: string) => void; onToken?: () => void },
   ) => Promise<string | undefined>;
   onHangUp: (transcript: LiveTranscriptEntry[]) => void;
-}> = ({ open, name, avatarSrc, originalPortrait, greeting, onAsk, onAskStream, onHangUp }) => {
+  /**
+   * Hand this call's microphone to the online live-call path, which recognises
+   * server-side and can hear languages the phone's own recogniser cannot.
+   * Absent when no online voice key is configured on this phone.
+   */
+  onSwitchToOnline?: () => void;
+}> = ({ open, name, avatarSrc, originalPortrait, greeting, onAsk, onAskStream, onHangUp, onSwitchToOnline }) => {
   const [phase, setPhase] = useState<Phase>('starting');
   const [lastHeard, setLastHeard] = useState('');
   const [lastSaid, setLastSaid] = useState('');
@@ -158,6 +165,13 @@ export const OfflineVoiceCall: React.FC<{
   const [attempt, setAttempt] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const [sheetOpen, setSheetOpen] = useState(false);
+  // Set when the on-device recogniser matched nothing three turns in a row on a
+  // language that is not the phone's own: the call stops claiming to listen and
+  // offers the two paths that can actually hear him.
+  const [langStuck, setLangStuck] = useState<{ detail: string } | null>(null);
+  // The recogniser's own words, shown in the settings panel so the next report is
+  // evidence rather than inference.
+  const [lastRecognizerError, setLastRecognizerError] = useState('');
 
   // True once this open cycle has started its first loop (and so spoken the greeting).
   const greetedRef = useRef(false);
@@ -289,6 +303,27 @@ export const OfflineVoiceCall: React.FC<{
     let cancelled = false;
     const start = () => {
       if (cancelled) return;
+      // On the phone, ask for the microphone before the call opens, not inside the
+      // first listen turn: the prompt used to arrive after he had already started
+      // talking. In a browser there is nothing to ask for, so start at once and keep
+      // the loop's timing exactly as it was.
+      if (!Capacitor.isNativePlatform()) {
+        beginLoop();
+        return;
+      }
+      void (async () => {
+        const granted = await ensureMicPermission();
+        if (cancelled) return;
+        if (!granted) {
+          setError('mic-denied Microphone access for Sofey is off. Allow the microphone for Sofey in Android settings, then tap Try again.');
+          setPhase('error');
+          return;
+        }
+        beginLoop();
+      })();
+    };
+    const beginLoop = () => {
+      if (cancelled) return;
       // Greet once per open cycle; retries and language restarts do not repeat it.
       const opening = greetedRef.current ? '' : greetingRef.current;
       greetedRef.current = true;
@@ -352,6 +387,19 @@ export const OfflineVoiceCall: React.FC<{
         // every third silent turn. There is no second counter in this component.
         onSilence: (consecutive) => {
           if (consecutive % 3 === 0) nudgePending = true;
+        },
+        // A recogniser that matches nothing is not a quiet room. Three in a row on
+        // a language that is not the phone's own means this phone cannot hear that
+        // language, so stop saying Listening and offer the paths that can.
+        onNoMatch: (consecutive, detail) => {
+          setLastRecognizerError(detail);
+          const callBase = (languageRef.current.split(/[-_]/)[0] ?? '').toLowerCase();
+          const phoneBase = (((typeof navigator !== 'undefined' && navigator.language) || '').split(/[-_]/)[0] ?? '').toLowerCase();
+          if (consecutive >= 3 && callBase && phoneBase && callBase !== phoneBase) {
+            setLangStuck({ detail });
+            setPhase('error');
+            loopRef.current?.stop();
+          }
         },
         ask: async (text, opts) => {
           const streaming = askStreamRef.current;
@@ -532,9 +580,11 @@ export const OfflineVoiceCall: React.FC<{
   const arOn = callLanguage.startsWith('ar');
   // The mic is genuinely open only in `listening`, with no mute and no paused call.
   const listeningNow = !paused && !muted && phase === 'listening';
+  // Honest label. This badge shows the call phase, not a microphone level: nothing
+  // on this screen measures the mic, so it must not claim the mic is open.
   const vadLabel = listeningNow
-    ? 'Voice activity: the microphone is open and listening now'
-    : 'Voice activity: the microphone is closed right now';
+    ? 'A listening turn is open. This is the call phase, not a microphone level.'
+    : 'No listening turn is open right now.';
   const dockBtn = 'w-12 h-12 rounded-full grid place-items-center border border-white/10 bg-white/10 text-white active:scale-95 transition';
   const restoredLines = restored ? restored.transcript.slice(-4) : [];
 
@@ -623,6 +673,33 @@ export const OfflineVoiceCall: React.FC<{
             </div>
           </div>
         )}
+        {langStuck && (
+          <div role="alertdialog" aria-label="This phone cannot hear this language" className="rounded-2xl bg-amber-950/90 border border-amber-700 px-3.5 py-3 text-xs text-amber-100">
+            <p className="font-semibold text-[13px] text-amber-50">She cannot hear you in this language on the phone's own recogniser</p>
+            <p className="mt-1 text-amber-200/90">Three listening turns in a row came back with nothing it could match. The waveform and the badge only show that a turn is open, not that the microphone is being understood.</p>
+            {langStuck.detail && <p className="mt-1 text-[11px] text-amber-300/80 break-words">Recogniser said: {langStuck.detail}</p>}
+            <div className="mt-2.5 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => { setLangStuck(null); onSwitchToOnline?.(); }}
+                disabled={!onSwitchToOnline}
+                className="min-h-[44px] px-5 rounded-full bg-[#E2923E] text-[#120E0B] text-sm font-bold disabled:opacity-50"
+              >
+                Use online voice
+              </button>
+              {!onSwitchToOnline && (
+                <p className="text-[11px] text-amber-300/80">Online voice needs a Google key in Settings on this phone.</p>
+              )}
+              <button
+                type="button"
+                onClick={() => { setLangStuck(null); setLang('en-US'); setAttempt((a) => a + 1); }}
+                className="min-h-[44px] px-5 rounded-full bg-white/10 border border-white/15 text-sm text-slate-200"
+              >
+                Switch to English
+              </button>
+            </div>
+          </div>
+        )}
         {error && (
           <div role="alert" className="rounded-2xl bg-rose-950/80 border border-rose-800 px-3.5 py-2.5 text-xs text-rose-200 text-center">
             <p>{error}</p>
@@ -676,8 +753,10 @@ export const OfflineVoiceCall: React.FC<{
           <button type="button" onClick={interrupt} disabled={paused || !canInterrupt(phase)} aria-label="Interrupt her" title={bargeState === 'tap-only' ? 'This phone cannot listen while she speaks, so tapping here is how you stop her' : 'Stop her mid-reply'} className={`${dockBtn} disabled:opacity-40`}>
             <Volume2 className="w-5 h-5" />
           </button>
-          {/* VAD is a live microphone indicator, not decoration: it lights only while
-              the recogniser is actually open, so a dead mic can never look armed. */}
+          {/* This badge follows the call phase only. It is NOT a microphone level and
+              it does not prove the recogniser can hear anything: a phone with no model
+              for the chosen language lights it on every turn and hears nothing. The
+              waveform beside it is decorative for the same reason. */}
           <div
             className={`${dockBtn} relative`}
             role="img"
@@ -685,7 +764,7 @@ export const OfflineVoiceCall: React.FC<{
             title={vadLabel}
           >
             <AudioLines className={`w-5 h-5 ${listeningNow ? 'text-emerald-300' : 'text-slate-300'}`} />
-            <span className={`absolute -bottom-1 -right-1 text-[8px] font-bold rounded-full px-1 py-px ${listeningNow ? 'bg-emerald-500 text-slate-950' : 'bg-slate-700 text-slate-300'}`}>VAD</span>
+            <span className={`absolute -bottom-1 -right-1 text-[8px] font-bold rounded-full px-1 py-px ${listeningNow ? 'bg-emerald-500 text-slate-950' : 'bg-slate-700 text-slate-300'}`}>{listeningNow ? 'LISTEN' : 'IDLE'}</span>
             {listeningNow && <span className="absolute inset-0 rounded-full ring-2 ring-emerald-400/60 animate-ping" aria-hidden="true" />}
           </div>
         </div>
@@ -707,7 +786,7 @@ export const OfflineVoiceCall: React.FC<{
                 <option className="text-slate-900" value="fr-FR">Français</option>
               </select>
             </label>
-            <p className="text-[11px] text-slate-400">On-device engine. Works offline and uses your phone's installed speech services. Captions show one language, as spoken. VAD lights up while the microphone is actually open.</p>
+            <p className="text-[11px] text-slate-400">On-device engine. Works offline and uses your phone's installed speech services. Captions show one language, as spoken. The badge under the waveform shows the call phase (LISTEN while a listening turn is open); it is not a microphone level.</p>
             <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 space-y-1.5">
               <p className="text-[11px] text-slate-300">
                 Talk-over: <span className="font-semibold text-white">{bargeState === 'tap-only' ? 'tap only on this phone' : bargeState === 'on' ? 'on' : 'not tried yet'}</span>
@@ -717,6 +796,9 @@ export const OfflineVoiceCall: React.FC<{
                 <input type="checkbox" checked={timingOn} onChange={(e) => toggleTiming(e.target.checked)} aria-label="Record voice timings" className="h-4 w-4" />
               </label>
               <p className="text-[11px] text-slate-400">{timingLine}</p>
+              <p className="text-[11px] text-slate-400 break-words">
+                Recogniser: <span className="text-slate-200">{lastRecognizerError || 'nothing reported yet'}</span>
+              </p>
               <button type="button" onClick={saveTimings} className="min-h-[38px] px-3 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-white">Save timing file</button>
               {timingPath && <p className="text-[11px] text-emerald-300">Saved to {timingPath}</p>}
               {timingText && (

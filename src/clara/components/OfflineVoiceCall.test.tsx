@@ -2,7 +2,11 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../lib/listenOnce', () => ({ listenOnce: vi.fn(), stopListening: vi.fn(async () => undefined) }));
+vi.mock('../lib/listenOnce', () => ({
+  listenOnce: vi.fn(),
+  stopListening: vi.fn(async () => undefined),
+  ensureMicPermission: vi.fn(async () => true),
+}));
 vi.mock('../lib/deviceSpeech', () => ({ speakOnDevice: vi.fn(), stopDeviceSpeech: vi.fn(async () => undefined) }));
 vi.mock('../lib/looks', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/looks')>()), setSpeaking: vi.fn() }));
 vi.mock('../lib/bargeIn', async (importOriginal) => ({

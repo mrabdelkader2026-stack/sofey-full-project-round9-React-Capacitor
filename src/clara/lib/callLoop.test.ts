@@ -235,11 +235,30 @@ describe('runCallLoop', () => {
   it('counts silence and reports it without dying', async () => {
     const silence: number[] = [];
     const h = harness({ onSilence: (n) => silence.push(n) });
-    (h.deps as unknown as { queue: string[] }).queue.push('!no-match', '!no-match', '!no-match', 'hey');
+    (h.deps as unknown as { queue: string[] }).queue.push('!no speech input', '!no speech input', '!no speech input', 'hey');
     const loop = runCallLoop(h.deps);
     await settle();
     expect(silence).toEqual([1, 2, 3]);
     expect(h.log).toContain('ask:hey');
+    loop.stop();
+  });
+
+  it('counts a recogniser that matched nothing apart from silence, and resets on a transcript', async () => {
+    const silence: number[] = [];
+    const noMatch: Array<[number, string]> = [];
+    const h = harness({
+      onSilence: (n) => silence.push(n),
+      onNoMatch: (n, detail) => noMatch.push([n, detail]),
+    });
+    // A phone with no model for the language answers every turn this way.
+    (h.deps as unknown as { queue: string[] }).queue.push('!no-match', '!no-match', '!no-match', 'hello');
+    const loop = runCallLoop(h.deps);
+    await settle();
+    expect(noMatch.map(([n]) => n)).toEqual([1, 2, 3]);
+    expect(noMatch[0]?.[1]).toContain('no-match');
+    // Not silence: the nudge counter must not be what reports this.
+    expect(silence).toEqual([]);
+    expect(h.log).toContain('ask:hello');
     loop.stop();
   });
 
