@@ -1,7 +1,9 @@
 // @ts-nocheck -- ported verbatim from the original Clara app
 
 import claraAvatar from '../assets/images/avatar_sofey_default.jpg';
-import originalAvatar from '../assets/images/avatar_original_portrait.jpg';
+// Canonical Sofey face (approved 2026-12-16). The previous portrait is kept at
+// assets/images/avatar_original_portrait.jpg so the old face can be swapped back.
+import sofeyCharacter from '../assets/images/avatar_sofey_character_2026.jpg';
 import theoAvatar from '../assets/images/avatar_theo_calm_1795255155863.jpg';
 import lunaAvatar from '../assets/images/avatar_luna_creative_1795255155521.jpg';
 import soraAvatar from '../assets/images/avatar_sora_minimal_1795255155625.jpg';
@@ -38,9 +40,9 @@ export const DEFAULT_PROFILE: CompanionProfile = {
 export const AVATAR_OPTIONS: AvatarOption[] = [
   {
     id: 'original',
-    label: 'Sofey (original)',
-    role: 'Your original portrait',
-    src: originalAvatar,
+    label: 'Sofey',
+    role: 'Your Sofey portrait',
+    src: sofeyCharacter,
   },
   {
     id: 'clara',

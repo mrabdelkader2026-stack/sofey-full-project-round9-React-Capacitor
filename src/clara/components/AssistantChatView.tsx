@@ -446,7 +446,18 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
       <div className="relative shrink-0 h-[236px] overflow-hidden border-b border-slate-200 dark:border-slate-800">
         <div className="absolute inset-0 bg-gradient-to-b from-rose-50/80 via-white/50 to-transparent dark:from-rose-950/45 dark:via-slate-900/50 dark:to-transparent" />
         <div className="absolute inset-0 flex items-center justify-center pt-1">
-          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-[150px] h-[150px]" objectClass="object-[50%_20%]" />
+          <div className="sofey-heart-stage relative shrink-0">
+            <AvatarPortrait
+              src={avatarSrc}
+              name={profile.name}
+              sizeClass="w-[150px] h-[162px]"
+              roundedClass="rounded-none"
+              objectClass="object-[50%_20%]"
+            />
+            <svg className="sofey-heart-outline" viewBox="0 0 150 162" aria-hidden="true" focusable="false">
+              <path d="M 26.0 2.5 L 19.0 7.0 L 12.5 14.0 L 8.0 22.0 L 6.0 28.0 L 4.5 36.0 L 4.5 48.5 L 7.0 61.5 L 11.0 72.5 L 15.5 81.5 L 22.0 91.5 L 27.5 98.5 L 36.0 107.5 L 44.5 115.0 L 55.0 123.0 L 70.5 133.5 L 75.0 138.0 L 79.0 133.5 L 102.5 117.0 L 113.5 107.5 L 122.0 98.5 L 132.5 84.0 L 140.5 67.5 L 144.5 52.5 L 145.0 36.0 L 143.5 28.0 L 141.5 22.0 L 139.0 17.0 L 135.5 12.0 L 130.5 7.0 L 123.5 2.5 L 116.5 0.0 L 96.5 0.0 L 86.5 3.5 L 80.0 7.5 L 75.0 13.0 L 69.5 7.5 L 63.0 3.5 L 53.0 0.0 L 33.0 0.0 Z" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" />
+            </svg>
+          </div>
         </div>
       </div>
 
