@@ -88,6 +88,20 @@ jobs:
           done
           echo "wrapper download kept failing; the build step will fall back to the preinstalled Gradle"
 
+      # The llama runtime ships with its debug symbols intact, which is 90 MB of the
+      # download for nothing. Stripping it is safe: only symbol names go.
+      - name: Strip native debug symbols from the llama runtime
+        run: |
+          so=node_modules/llama-cpp-pro/android/src/main/jniLibs/arm64-v8a/libllama-cpp-arm64.so
+          if [ ! -f "$so" ]; then echo "no llama runtime at $so"; exit 0; fi
+          before=$(stat -c%s "$so")
+          strip_bin=$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" /usr/local/lib/android -type f -name llvm-strip 2>/dev/null | head -1)
+          if [ -z "$strip_bin" ]; then echo "no llvm-strip in this image; leaving the library as it is"; exit 0; fi
+          echo "using $strip_bin"
+          "$strip_bin" --strip-unneeded "$so" || { echo "strip failed; leaving the library as it is"; exit 0; }
+          after=$(stat -c%s "$so")
+          echo "llama runtime: $before bytes -> $after bytes"
+
       - name: Assemble debug APK
         working-directory: android
         run: |
@@ -118,6 +132,6 @@ jobs:
           gh release create "$tag" android/app/build/outputs/apk/debug/app-debug.apk \
             --target "$GITHUB_SHA" \
             --title "Sofey debug APK ${tag}" \
-            --notes "Built from ${GITHUB_SHA} on ${GITHUB_REF_NAME}." \
+            --notes "Built from ${GITHUB_SHA} on ${GITHUB_REF_NAME}. Size: $(du -m android/app/build/outputs/apk/debug/app-debug.apk | cut -f1) MB, arm64-v8a only." \
             --repo "$GITHUB_REPOSITORY" || gh release upload "$tag" android/app/build/outputs/apk/debug/app-debug.apk --clobber --repo "$GITHUB_REPOSITORY"
 
