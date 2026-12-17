@@ -6,7 +6,7 @@ import { getLookId } from '../lib/looks';
 
 const originalHaloMask = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="941" height="1672" preserveAspectRatio="none"><path fill="white" fill-rule="evenodd" d="M 0 0 H 100 V 100 H 0 Z M 44 2.4 C 36 2.8 29 5.8 24 9.8 C 18 15 17 20 16.5 25.5 C 16 32 15 37 12.5 43 C 11.8 46 9.2 48.8 7.2 52 C 5.2 56 7 65 6.5 74 C 5.8 82 7.4 90 9 100 H 98 C 95.5 95 94 91 91 86 C 89 78 90.2 69 91.5 62 C 92.7 54 89.3 48 84 45.3 C 80 43.7 77 43 75.2 41.4 C 76.8 36 72 32 72 28 C 72.8 21 70.8 16 66.9 11 C 63.5 6 55.7 2.2 44 2.4 Z"/></svg>')}")`;
 import { Capacitor } from '@capacitor/core';
-import { ensureMicPermission, listenOnce, stopListening } from '../lib/listenOnce';
+import { ensureMicPermission, listenOnce, phoneSupportsLanguage, stopListening } from '../lib/listenOnce';
 import { checkRecognitionSupport, describeRecognitionSupport } from '../lib/recognitionSupport';
 import { speakOnDevice, stopDeviceSpeech } from '../lib/deviceSpeech';
 import { splitForTts } from '../lib/speechText';
@@ -186,7 +186,7 @@ export const OfflineVoiceCall: React.FC<{
   // Set when the on-device recogniser matched nothing three turns in a row on a
   // language that is not the phone's own: the call stops claiming to listen and
   // offers the two paths that can actually hear him.
-  const [langStuck, setLangStuck] = useState<{ detail: string } | null>(null);
+  const [langStuck, setLangStuck] = useState<{ detail: string; message?: string } | null>(null);
   // The recogniser's own words, shown in the settings panel so the next report is
   // evidence rather than inference.
   const [lastRecognizerError, setLastRecognizerError] = useState('');
@@ -424,7 +424,10 @@ export const OfflineVoiceCall: React.FC<{
           setLastRecognizerError(detail);
           const callBase = (languageRef.current.split(/[-_]/)[0] ?? '').toLowerCase();
           const phoneBase = (((typeof navigator !== 'undefined' && navigator.language) || '').split(/[-_]/)[0] ?? '').toLowerCase();
-          if (consecutive >= 3 && callBase && phoneBase && callBase !== phoneBase) {
+          // One is enough. A recogniser with no model for the language answers every
+          // turn the same way, so the second and third turn only cost him time; the
+          // first one already proves the phone cannot match this language.
+          if (callBase && phoneBase && callBase !== phoneBase) {
             setLangStuck({ detail });
             setPhase('error');
             loopRef.current?.stop();
@@ -605,6 +608,23 @@ export const OfflineVoiceCall: React.FC<{
     persistCall();
     // A dead (error) screen restarts in the new language instead of staying dead.
     if (phase === 'error') setAttempt((a) => a + 1);
+    // Ask the phone, once, whether its own recogniser has this language at all. If it
+    // does not, say so now instead of after a listening turn that was never going to
+    // match anything.
+    void (async () => {
+      const base = code.split(/[-_]/)[0] || '';
+      const phoneBase = (((typeof navigator !== 'undefined' && navigator.language) || '').split(/[-_]/)[0] ?? '').toLowerCase();
+      if (!base || base === phoneBase) return;
+      const supported = await phoneSupportsLanguage(code);
+      if (supported !== false) return;
+      setLangStuck({
+        detail: '',
+        message: `This phone's own recogniser has no ${base.toUpperCase()} on it, so no listening turn can match anything.`,
+      });
+      // Stop pretending to listen: the card below is the only thing left to answer.
+      setPhase('error');
+      loopRef.current?.stop();
+    })();
   };
   const enOn = callLanguage.startsWith('en');
   const arOn = callLanguage.startsWith('ar');
@@ -706,7 +726,9 @@ export const OfflineVoiceCall: React.FC<{
         {langStuck && (
           <div role="alertdialog" aria-label="This phone cannot hear this language" className="rounded-2xl bg-amber-950/90 border border-amber-700 px-3.5 py-3 text-xs text-amber-100">
             <p className="font-semibold text-[13px] text-amber-50">She cannot hear you in this language on the phone's own recogniser</p>
-            <p className="mt-1 text-amber-200/90">Three listening turns in a row came back with nothing it could match. The waveform and the badge only show that a turn is open, not that the microphone is being understood.</p>
+            <p className="mt-1 text-amber-200/90">
+              {langStuck.message || "A listening turn came back with nothing it could match. The waveform only shows that a turn is open, not that anything is being understood."}
+            </p>
             {langStuck.detail && (
               <p className="mt-1 text-[11px] text-amber-300/80 break-words">
                 Recogniser said: {langStuck.detail.replace(/^no-match\s*/i, '') || langStuck.detail}
@@ -787,19 +809,17 @@ export const OfflineVoiceCall: React.FC<{
           <button type="button" onClick={interrupt} disabled={paused || !canInterrupt(phase)} aria-label="Interrupt her" title={bargeState === 'tap-only' ? 'This phone cannot listen while she speaks, so tapping here is how you stop her' : 'Stop her mid-reply'} className={`${dockBtn} disabled:opacity-40`}>
             <Volume2 className="w-5 h-5" />
           </button>
-          {/* This badge follows the call phase only. It is NOT a microphone level and
-              it does not prove the recogniser can hear anything: a phone with no model
-              for the chosen language lights it on every turn and hears nothing. The
-              waveform beside it is decorative for the same reason. */}
+          {/* No LISTEN badge and no pulsing ring any more. Nothing on this screen
+              measures the microphone, and a green light that pulsed on every turn read
+              as "she is hearing you" on a phone that was hearing nothing at all. The
+              call phase is named once, in the pill at the top. */}
           <div
             className={`${dockBtn} relative`}
             role="img"
             aria-label={vadLabel}
             title={vadLabel}
           >
-            <AudioLines className={`w-5 h-5 ${listeningNow ? 'text-emerald-300' : 'text-slate-300'}`} />
-            <span className={`absolute -bottom-1 -right-1 text-[8px] font-bold rounded-full px-1 py-px ${listeningNow ? 'bg-emerald-500 text-slate-950' : 'bg-slate-700 text-slate-300'}`}>{listeningNow ? 'LISTEN' : 'IDLE'}</span>
-            {listeningNow && <span className="absolute inset-0 rounded-full ring-2 ring-emerald-400/60 animate-ping" aria-hidden="true" />}
+            <AudioLines className="w-5 h-5 text-slate-300" />
           </div>
         </div>
       </div>

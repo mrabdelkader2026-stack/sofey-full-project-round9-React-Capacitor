@@ -187,6 +187,28 @@ export async function listenOnce(lang = navigator.language || 'en-US'): Promise<
   });
 }
 
+/**
+ * Does this phone's own recogniser list a model for this language?
+ *
+ * `null` means we could not find out, and must never be shown to him as "no": a
+ * plugin that cannot answer is not evidence that the language is missing.
+ */
+export async function phoneSupportsLanguage(lang: string): Promise<boolean | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  const base = (lang || '').split(/[-_]/)[0]?.toLowerCase();
+  if (!base) return null;
+  try {
+    const res = await SpeechRecognition.getSupportedLanguages();
+    const list = ((res as { languages?: string[] } | undefined)?.languages || [])
+      .map((tag) => String(tag).toLowerCase().replace('_', '-'))
+      .filter(Boolean);
+    if (!list.length) return null;
+    return list.some((tag) => tag === base || tag.split('-')[0] === base);
+  } catch {
+    return null;
+  }
+}
+
 /** Ask for the microphone before a call opens, not inside its first listening turn. */
 export async function ensureMicPermission(): Promise<boolean> {
   if (!Capacitor.isNativePlatform()) return true;
