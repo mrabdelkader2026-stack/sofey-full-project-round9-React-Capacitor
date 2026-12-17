@@ -48,6 +48,14 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
+    // Native libraries stored compressed inside the APK. Uncompressed they are 127 MB
+    // of the download; deflated they are about 36 MB. Android extracts them on install
+    // instead of mapping them straight out of the APK.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 repositories {
