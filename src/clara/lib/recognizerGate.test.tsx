@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, render, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -172,15 +172,17 @@ describe('shared recogniser gate (fake Android plugin)', () => {
     await waitFor(() => expect(plugin.starts).toBeGreaterThan(startsWhileHeld), { timeout: 3000 });
   });
 
-  it('a hung recogniser start cannot freeze the call: the 12 s ceiling returns control', async () => {
+  it('a hung recogniser start cannot freeze the call: after the ceiling it says so plainly', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       render(<OfflineVoiceCall {...callProps()} />);
       await vi.advanceTimersByTimeAsync(50);
       await waitFor(() => expect(plugin.starts).toBe(1));
-      // The plugin never answers. After the ceiling plus grace the call asks for a new turn.
+      // The plugin never answers. After the ceiling plus the grace the call must not
+      // pretend it was a quiet room: it says the recogniser never answered, and offers
+      // Try again. Silence here is how a dead microphone looked alive for a whole call.
       await vi.advanceTimersByTimeAsync(12000 + 1500 + 200);
-      await waitFor(() => expect(plugin.starts).toBeGreaterThanOrEqual(2));
+      await waitFor(() => expect(screen.getByText(/never answered this turn/i)).toBeTruthy());
     } finally {
       vi.useRealTimers();
     }

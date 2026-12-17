@@ -6,7 +6,8 @@ import { getLookId } from '../lib/looks';
 
 const originalHaloMask = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="941" height="1672" preserveAspectRatio="none"><path fill="white" fill-rule="evenodd" d="M 0 0 H 100 V 100 H 0 Z M 44 2.4 C 36 2.8 29 5.8 24 9.8 C 18 15 17 20 16.5 25.5 C 16 32 15 37 12.5 43 C 11.8 46 9.2 48.8 7.2 52 C 5.2 56 7 65 6.5 74 C 5.8 82 7.4 90 9 100 H 98 C 95.5 95 94 91 91 86 C 89 78 90.2 69 91.5 62 C 92.7 54 89.3 48 84 45.3 C 80 43.7 77 43 75.2 41.4 C 76.8 36 72 32 72 28 C 72.8 21 70.8 16 66.9 11 C 63.5 6 55.7 2.2 44 2.4 Z"/></svg>')}")`;
 import { Capacitor } from '@capacitor/core';
-import { ensureMicPermission, listenOnce, phoneSupportsLanguage, stopListening } from '../lib/listenOnce';
+import { SpeechListenError, ensureMicPermission, listenOnce, phoneSupportsLanguage, stopListening } from '../lib/listenOnce';
+import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 import { checkRecognitionSupport, describeRecognitionSupport } from '../lib/recognitionSupport';
 import { speakOnDevice, stopDeviceSpeech } from '../lib/deviceSpeech';
 import { splitForTts } from '../lib/speechText';
@@ -50,7 +51,7 @@ export function plainCallError(detail?: string): string {
   // listenOnce tags its failures with a short code. Anything else is the
   // platform's own text, shown once and never wrapped in our words again, so the
   // same instruction can never appear twice inside its own quotation.
-  const coded = /^(mic-denied|mic-busy|speech-service|locale|other)\b\s*/i.exec(raw);
+  const coded = /^(mic-denied|mic-busy|speech-service|no-answer|locale|other)\b\s*/i.exec(raw);
   const code = coded ? coded[1].toLowerCase() : '';
   const rest = coded ? raw.slice(coded[0].length).trim() : raw;
   if (code === 'mic-denied') {
@@ -65,6 +66,9 @@ export function plainCallError(detail?: string): string {
   }
   if (code === 'speech-service') {
     return 'This phone has no speech recognition service switched on. Turn on the Google app (Speech Services), then tap Try again.';
+  }
+  if (code === 'no-answer') {
+    return "The phone's own recogniser never answered this turn, so nothing was heard. Tap Try again.";
   }
   if (/didn't understand|no speech input|no match/i.test(rest)) {
     return 'Sofey did not catch that. Tap Try again and start speaking right after you tap.';
@@ -85,7 +89,8 @@ const SESSION_WRITE_MS = 300;
  * freeze the call on "Listening". On timeout we ask it to stop (which makes a real
  * recogniser deliver what it heard so far) and give it a short grace before giving up.
  */
-async function listenWithTimeout(lang: string): Promise<string> {
+async function listenWithTimeout(lang: string, onEvidence: (line: string) => void): Promise<string> {
+  onEvidence('turn open · waiting for speech');
   const p = listenOnce(lang);
   p.catch(() => undefined);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -95,6 +100,10 @@ async function listenWithTimeout(lang: string): Promise<string> {
     if (first !== 'timeout') return first;
     void stopListening();
     const late = await Promise.race([p, new Promise<string>((r) => setTimeout(() => r(''), LISTEN_GRACE_MS))]).catch(() => '');
+    // Nothing came back after the ceiling and the grace. That is not a quiet room:
+    // the turn opened and the recogniser never answered, and saying "silence" here is
+    // what made a dead microphone look like a working one for a whole call.
+    if (!late.trim()) throw new SpeechListenError('no-answer', 'no-answer');
     return late;
   } finally {
     if (timer) clearTimeout(timer);
@@ -137,6 +146,33 @@ export const OfflineVoiceCall: React.FC<{
   onSwitchToOnline?: () => void;
 }> = ({ open, name, avatarSrc, originalPortrait, greeting, onAsk, onAskStream, onHangUp, onSwitchToOnline }) => {
   const [phase, setPhase] = useState<Phase>('starting');
+  // Evidence, on screen, that audio reaches the phone's recogniser. The plugin
+  // reports onBeginningOfSpeech as a `listeningState` {status:'started'} event, and
+  // that only fires when it is actually hearing speech. Nothing else on this screen
+  // measures the microphone, so this line is the difference between a guess and a fact.
+  const [evidence, setEvidence] = useState('');
+  const heardAudioRef = useRef(false);
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let remove: (() => void) | undefined;
+    const rec = SpeechRecognition as unknown as { addListener?: (event: string, cb: (d: { status?: string }) => void) => Promise<{ remove?: () => void }> };
+    if (typeof rec?.addListener !== 'function') return;
+    try {
+      void Promise.resolve(
+        rec.addListener('listeningState', (data) => {
+          if (data?.status === 'started') {
+            heardAudioRef.current = true;
+            setEvidence('turn open · speech detected');
+          }
+        })
+      ).then((handle) => {
+        remove = () => { void handle?.remove?.(); };
+      });
+    } catch {
+      // no listener on this platform
+    }
+    return () => remove?.();
+  }, []);
   // Backgrounding the call must let go of the microphone. The Android plugin only
   // calls stopListening() on its recogniser, never destroy(), so a session left
   // open while the app is in the background keeps the microphone and the next
@@ -213,7 +249,9 @@ export const OfflineVoiceCall: React.FC<{
 
   /* ---------------- barge-in + timing status (shown in the call sheet) ---------------- */
 
-  const [bargeState, setBargeState] = useState<'unknown' | 'on' | 'tap-only'>('unknown');
+  // Barge-in is off for now (see bargeIn: false in the loop config), so the sheet
+  // says the truth from the first frame instead of "not tried yet".
+  const [bargeState, setBargeState] = useState<'unknown' | 'on' | 'tap-only'>('tap-only');
   const [timingOn, setTimingOn] = useState(() => timingEnabled());
   const [timingLine, setTimingLine] = useState(() => describeTiming());
   const [timingPath, setTimingPath] = useState<string | null>(null);
@@ -366,9 +404,13 @@ export const OfflineVoiceCall: React.FC<{
       loopRef.current = runCallLoop({
         lang: languageRef.current,
         opening,
-        // Barge-in on: the probe below reports partial words, so talking over her
-        // stops her without waiting for a final transcript or for the brain.
-        bargeIn: true,
+        // Barge-in OFF. The Android plugin keeps ONE recogniser and one `listening`
+        // flag for the whole app (SpeechRecognition.java:126-138), and its listener
+        // calls the shared stopListening() from onError (:284-291). A second session
+        // therefore stops the one that just opened, which is exactly "listening and
+        // hearing nothing". One session at a time; talking over her is the Interrupt
+        // button, which already works.
+        bargeIn: false,
         bargeProbe: ({ onSpeech, onUnavailable }) => {
           const probe = startBargeProbe({
             lang: languageRef.current,
@@ -406,7 +448,15 @@ export const OfflineVoiceCall: React.FC<{
             parked = true;
             if (!alive.current) return '';
           }
-          const heard = await listenWithTimeout(languageRef.current);
+          heardAudioRef.current = false;
+          const heard = await listenWithTimeout(languageRef.current, (line) => setEvidence(line));
+          setEvidence(
+            heard.trim()
+              ? 'turn open · heard words'
+              : heardAudioRef.current
+                ? 'turn open · speech detected, nothing matched'
+                : 'turn open · no audio reached the recogniser'
+          );
           if (!alive.current || mutedRef.current) return '';
           return heard;
         },
@@ -615,7 +665,7 @@ export const OfflineVoiceCall: React.FC<{
       const base = code.split(/[-_]/)[0] || '';
       const phoneBase = (((typeof navigator !== 'undefined' && navigator.language) || '').split(/[-_]/)[0] ?? '').toLowerCase();
       if (!base || base === phoneBase) return;
-      const supported = await phoneSupportsLanguage(code);
+      const supported = await phoneSupportsLanguage(code).catch(() => null);
       if (supported !== false) return;
       setLangStuck({
         detail: '',
@@ -755,6 +805,11 @@ export const OfflineVoiceCall: React.FC<{
               </button>
             </div>
           </div>
+        )}
+        {evidence && (
+          <p className="mt-2 text-[10px] text-slate-400/90 text-center" aria-live="polite">
+            {evidence}
+          </p>
         )}
         {error && (
           <div role="alert" className="rounded-2xl bg-rose-950/80 border border-rose-800 px-3.5 py-2.5 text-xs text-rose-200 text-center">

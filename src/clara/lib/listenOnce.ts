@@ -6,7 +6,7 @@ let webRec: any = null;
 let nativeListening = false;
 
 /** Why a listening turn failed, in terms the call screen can act on. */
-export type SpeechFailure = 'mic-denied' | 'mic-busy' | 'speech-service' | 'locale' | 'no-match' | 'other';
+export type SpeechFailure = 'mic-denied' | 'mic-busy' | 'speech-service' | 'locale' | 'no-match' | 'no-answer' | 'other';
 
 /**
  * The recogniser's own message, tagged with a short code. Nothing here sends the

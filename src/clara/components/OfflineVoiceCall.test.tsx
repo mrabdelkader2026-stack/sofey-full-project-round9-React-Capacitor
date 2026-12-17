@@ -302,30 +302,22 @@ describe('OfflineVoiceCall barge-in and call persistence', () => {
       ],
     });
 
-  it('talking over her stops her audio at once and her words become the next turn', async () => {
+  it('the Interrupt button stops her audio at once, with no probe recogniser', async () => {
+    // Barge-in is off: the plugin keeps one recogniser for the whole app, and a second
+    // session stopped the one that had just opened. The button is the way to stop her.
     const rec = recogniser();
     const tts = audio();
-    const fire: { onSpeech: ((t: string) => void) | null } = { onSpeech: null };
-    const stopProbe = vi.fn();
-    vi.mocked(startBargeProbe).mockImplementation((opts) => {
-      fire.onSpeech = opts.onSpeech;
-      return { available: true, stop: stopProbe, done: Promise.resolve('') };
-    });
-    const { props } = mount();
+    const probe = vi.mocked(startBargeProbe);
+    probe.mockClear();
+    mount();
     await flush();
     await tts.finish();
     await rec.say('tell me a story');
     await waitFor(() => expect(tts.playing()).toBe(1));
+    expect(probe).not.toHaveBeenCalled(); // no second session while she speaks
     vi.mocked(stopDeviceSpeech).mockClear();
-    await act(async () => {
-      fire.onSpeech!('wait stop');
-    });
-    expect(stopDeviceSpeech).toHaveBeenCalled(); // no tap, no round trip
-    await act(async () => {
-      await tts.finish();
-    });
-    await waitFor(() => expect(props.onAsk).toHaveBeenCalledWith('wait stop'));
-    expect(stopProbe).toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Interrupt her'));
+    expect(stopDeviceSpeech).toHaveBeenCalled();
   });
 
   it('a call that survived a kill comes back paused, with its conversation and no microphone', async () => {
