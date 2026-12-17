@@ -145,6 +145,7 @@ export const CompanionSettingsView: React.FC<CompanionSettingsViewProps> = ({
                 name={profile.name}
                 sizeClass="w-16 h-16"
                 roundedClass="rounded-2xl"
+                still
               />
               <div className="flex-1 min-w-0">
                 <label
@@ -208,7 +209,11 @@ export const CompanionSettingsView: React.FC<CompanionSettingsViewProps> = ({
                   </button>
                 )}
                 {AVATAR_OPTIONS.map((option) => {
-                  const selected = profile.avatarId === option.id;
+                  // Profiles saved before the approved set used the id 'original'
+                  // for Sofey; keep that card showing as the chosen one.
+                  const selected =
+                    profile.avatarId === option.id ||
+                    (option.id === 'sofey' && profile.avatarId === 'original');
                   return (
                     <button
                       key={option.id}
@@ -217,7 +222,8 @@ export const CompanionSettingsView: React.FC<CompanionSettingsViewProps> = ({
                         // Picking a bundled face is a real choice: clear the app-wide
                         // look, or every screen keeps showing the last look and the tap
                         // looks like it did nothing.
-                        setLookId('photo');
+                        // Sofey is the approved moving set; the other faces are stills.
+                        setLookId(option.id === 'sofey' ? 'sofey' : 'photo');
                         onUpdateProfile({
                           avatarId: option.id,
                           customAvatarDataUrl: null,

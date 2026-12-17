@@ -1,10 +1,11 @@
 // @ts-nocheck -- ported verbatim from the original Clara app
 import React, { useState } from 'react';
 import { User } from 'lucide-react';
-import { isVideoLook, useExpression, useLookId } from '../lib/looks';
-import { AnimatedFace } from './AnimatedFace';
+import { useExpression, useLookId } from '../lib/looks';
+import { SofeyFace } from './SofeyFace';
 import { CustomLookMedia } from './CustomLookMedia';
 import { isCustomLook, useCustomLooks } from '../lib/customLooks';
+import { EXPRESSION_SLOT, stillFor, type Slot } from '../lib/sofeyMedia';
 
 interface AvatarPortraitProps {
   src: string | null;
@@ -19,11 +20,18 @@ interface AvatarPortraitProps {
    */
   objectClass?: string;
   /**
-   * Show exactly the portrait handed in, ignoring the one app-wide "look".
+   * Show exactly the portrait handed in, ignoring the one app-wide appearance.
    * A grid that lists several faces must do this, otherwise every card shows the
    * same active look and the grid stops being a choice.
    */
   ignoreLook?: boolean;
+  /**
+   * Force one approved slot instead of her current expression: the home heart
+   * plays her idle loop, both call screens play the call clip.
+   */
+  slot?: Slot;
+  /** A tiny avatar (a 32 px header face) takes the still for that expression. */
+  still?: boolean;
 }
 
 export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
@@ -33,6 +41,8 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
   roundedClass = 'rounded-full',
   objectClass = '',
   ignoreLook = false,
+  slot,
+  still = false,
 }) => {
   const [failed, setFailed] = useState(false);
   const lookId = useLookId();
@@ -50,14 +60,21 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
     );
   }
 
-  if (!ignoreLook && isVideoLook(lookId)) {
+  // The bundled set: the one approved picture or clip for this gesture
+  // (lib/sofeyMedia.ts). One photo is never stretched across the other slots.
+  if (!ignoreLook && lookId === 'sofey') {
+    const chosen = slot || EXPRESSION_SLOT[expression];
+    const asStill = still || chosen.kind === 'image';
+    const media: Slot = asStill
+      ? { kind: 'image', src: chosen.kind === 'image' ? chosen.src : stillFor(expression) }
+      : chosen;
     return (
-      <AnimatedFace
-        lookId={lookId}
-        expression={expression}
-        effects={false}
+      <SofeyFace
+        slot={media}
         label={`${name} avatar`}
-        className={`${sizeClass} ${roundedClass} shrink-0 border border-slate-200 dark:border-slate-800 [&_video]:object-[50%_22%]`}
+        sizeClass={`${sizeClass} ${roundedClass} shrink-0 border border-slate-200 dark:border-slate-800`}
+        objectClass={objectClass}
+        poster={stillFor(expression)}
       />
     );
   }

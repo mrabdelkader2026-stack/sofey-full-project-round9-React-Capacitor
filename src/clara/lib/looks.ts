@@ -9,8 +9,8 @@
  */
 import { useEffect, useState } from 'react';
 import { herMoodToday } from './bond';
-import { loadClipOverrides } from './personaExtras';
 import { customClipUrl } from './customClips';
+import { EXPRESSION_SLOT, IDLE_STILL } from './sofeyMedia';
 
 export type Expression =
   | 'idle'
@@ -36,9 +36,15 @@ export interface Look {
 // Only list animated looks whose complete media set is bundled in the app.
 // Additional looks can be added here when their own clips and poster are included.
 export const LOOKS: Look[] = [
-  // Only the clips that ship in public/looks/sofia. Anything else falls back
-  // through FALLBACK, and a clip he adds from the phone still wins.
-  { id: 'sofia', name: 'Sofey', vibe: 'Calm, warm and expressive', clips: ['idle', 'calm', 'happy'] },
+  // The one bundled set: the sixteen files he approved, one picture or clip for
+  // each gesture (see lib/sofeyMedia.ts). Every expression has its own slot, so
+  // nothing falls back to a neighbouring face any more.
+  {
+    id: 'sofey',
+    name: 'Sofey',
+    vibe: 'Warm, expressive, yours',
+    clips: ['idle', 'calm', 'happy', 'joyful', 'shy', 'playful', 'thinking', 'affectionate', 'caring', 'flirty', 'sleepy'],
+  },
 ];
 
 /** Which clip to use when a look has no clip for an expression. */
@@ -90,26 +96,38 @@ export function clipUrl(lookId: string, expr: Expression): string {
   // A clip he added from the phone always wins over the bundled one.
   const custom = customClipUrl(`expression:${expr}`);
   if (custom) return custom;
-  const look = LOOKS.find((l) => l.id === lookId);
-  const ov = loadClipOverrides()[expr] as Expression | undefined;
-  const chosen = (look && ov && look.clips.includes(ov) ? ov : look && FALLBACK[expr].find((e) => look.clips.includes(e))) || 'idle';
-  return `${BASE}looks/${lookId}/${chosen}.mp4`;
+  return EXPRESSION_SLOT[expr].src;
 }
-export function posterUrl(lookId: string): string {
-  return `${BASE}looks/${lookId}/poster.jpg`;
+export function posterUrl(_lookId: string): string {
+  return IDLE_STILL;
 }
 
 /* ------------------------------ chosen look ------------------------------ */
 
 const LOOK_KEY = 'clara_look_v1';
+const LOOK_MIGRATED_KEY = 'clara_look_v2_migrated';
 const lookListeners = new Set<() => void>();
 
-/** 'photo' means the classic still portrait; otherwise a LOOKS id. */
+/**
+ * 'sofey' is the approved bundled set, 'photo' is the still portrait (his own
+ * upload, or one of the other faces), 'custom:<n>' is one of his own looks.
+ */
 export function getLookId(): string {
   try {
-    return localStorage.getItem(LOOK_KEY) || 'photo';
+    const stored = localStorage.getItem(LOOK_KEY);
+    // One-time move to the bundled set. Before this, 'photo' was the default
+    // still and 'sofia' named clips that no longer ship; both now mean the
+    // approved set. The flag matters: after this he can pick a still on purpose.
+    if (!localStorage.getItem(LOOK_MIGRATED_KEY)) {
+      localStorage.setItem(LOOK_MIGRATED_KEY, '1');
+      if (!stored || stored === 'photo' || stored === 'sofia') {
+        localStorage.setItem(LOOK_KEY, 'sofey');
+        return 'sofey';
+      }
+    }
+    return stored || 'sofey';
   } catch {
-    return 'photo';
+    return 'sofey';
   }
 }
 export function setLookId(id: string) {
@@ -194,6 +212,28 @@ export function currentExpression(): Expression {
   if (reaction && reaction.until > Date.now()) return reaction.expr;
   if (speakingNow) return baseExpression() === 'sleepy' ? 'calm' : 'happy';
   return baseExpression();
+}
+
+/**
+ * Her gesture on the home stage right now: the reaction a message just caused,
+ * or idle. Idle is the breathing loop, so at rest the heart breathes; a message
+ * that makes her smile shows the picture approved for that gesture.
+ */
+export function restingExpression(): Expression {
+  if (reaction && reaction.until > Date.now()) return reaction.expr;
+  return 'idle';
+}
+
+export function useRestingExpression(): Expression {
+  const [e, setE] = useState<Expression>(restingExpression);
+  useEffect(() => {
+    const fn = () => setE(restingExpression());
+    exprListeners.add(fn);
+    return () => {
+      exprListeners.delete(fn);
+    };
+  }, []);
+  return e;
 }
 
 /** Show an expression for a while (a reaction), then drift back to her mood. */

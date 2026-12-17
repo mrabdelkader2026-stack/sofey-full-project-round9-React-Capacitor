@@ -76,7 +76,8 @@ describe('OfflineVoiceCall (round-1 loop, real interface)', () => {
     mount();
     await flush();
     expect(screen.getByRole('dialog', { name: /Voice call with Sofey/ })).toBeTruthy();
-    expect(document.querySelector('img')).toBeTruthy();
+    // The call screen plays the approved call clip, so the portrait is a video now.
+    expect(document.querySelector('img, video')).toBeTruthy();
     for (const label of ['Hang up', 'Mute microphone', 'Interrupt her', 'Call settings']) {
       expect(screen.getByLabelText(label)).toBeTruthy();
     }

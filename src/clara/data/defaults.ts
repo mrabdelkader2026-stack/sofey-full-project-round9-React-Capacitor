@@ -1,9 +1,8 @@
 // @ts-nocheck -- ported verbatim from the original Clara app
 
-import claraAvatar from '../assets/images/avatar_sofey_default.jpg';
-// Canonical Sofey face (approved 2026-12-16). The previous portrait is kept at
-// assets/images/avatar_original_portrait.jpg so the old face can be swapped back.
-import sofeyCharacter from '../assets/images/avatar_sofey_character_2026.jpg';
+// Sofey's still face is the idle picture from the approved set; her moving faces
+// come from lib/sofeyMedia.ts, one per gesture.
+import { IDLE_STILL as sofeyIdleStill } from '../lib/sofeyMedia';
 import theoAvatar from '../assets/images/avatar_theo_calm_1795255155863.jpg';
 import lunaAvatar from '../assets/images/avatar_luna_creative_1795255155521.jpg';
 import soraAvatar from '../assets/images/avatar_sora_minimal_1795255155625.jpg';
@@ -22,7 +21,7 @@ import type {
 
 export const DEFAULT_PROFILE: CompanionProfile = {
   name: 'Sofey',
-  avatarId: 'original',
+  avatarId: 'sofey',
   customAvatarDataUrl: null,
   voiceName: 'Leda',
   secondaryVoiceName: 'Charon',
@@ -39,16 +38,10 @@ export const DEFAULT_PROFILE: CompanionProfile = {
 
 export const AVATAR_OPTIONS: AvatarOption[] = [
   {
-    id: 'original',
+    id: 'sofey',
     label: 'Sofey',
-    role: 'Your Sofey portrait',
-    src: sofeyCharacter,
-  },
-  {
-    id: 'clara',
-    label: 'Sofey',
-    role: 'Warm, supportive companion',
-    src: claraAvatar,
+    role: 'Warm, expressive, yours',
+    src: sofeyIdleStill,
   },
   {
     id: 'theo',

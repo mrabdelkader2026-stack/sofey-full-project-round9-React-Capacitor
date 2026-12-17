@@ -31,6 +31,7 @@ import {
   VoiceStylePreset,
 } from '../types';
 import { AvatarPortrait } from './AvatarPortrait';
+import { CALL_SLOT } from '../lib/sofeyMedia';
 import { getLookId } from '../lib/looks';
 
 const originalHaloMask = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="941" height="1672" preserveAspectRatio="none"><path fill="white" fill-rule="evenodd" d="M 0 0 H 100 V 100 H 0 Z M 44 2.4 C 36 2.8 29 5.8 24 9.8 C 18 15 17 20 16.5 25.5 C 16 32 15 37 12.5 43 C 11.8 46 9.2 48.8 7.2 52 C 5.2 56 7 65 6.5 74 C 5.8 82 7.4 90 9 100 H 98 C 95.5 95 94 91 91 86 C 89 78 90.2 69 91.5 62 C 92.7 54 89.3 48 84 45.3 C 80 43.7 77 43 75.2 41.4 C 76.8 36 72 32 72 28 C 72.8 21 70.8 16 66.9 11 C 63.5 6 55.7 2.2 44 2.4 Z"/></svg>')}")`;
@@ -619,7 +620,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
       <div className="absolute inset-x-0 top-0 h-[78%] pointer-events-none" aria-hidden="true">
         <div className="absolute inset-0" style={{ background: `radial-gradient(ellipse at 50% 42%, ${glow} 0%, transparent 62%)` }} />
         <div className="absolute inset-x-0 top-0 bottom-0 overflow-hidden" style={{ WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)' }}>
-          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-full h-full" roundedClass="rounded-none" />
+          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-full h-full" roundedClass="rounded-none" slot={CALL_SLOT} />
         </div>
         {/* The original portrait is opaque, so knock out the rings along its silhouette. */}
         {originalPortrait && getLookId() === 'photo' && <div className="absolute inset-0 pointer-events-none" style={{ WebkitMask: `${originalHaloMask} center / cover no-repeat`, mask: `${originalHaloMask} center / cover no-repeat` }}>

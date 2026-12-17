@@ -41,6 +41,8 @@ import {
   TaskItem,
 } from '../types';
 import { AvatarPortrait } from './AvatarPortrait';
+import { EXPRESSION_SLOT } from '../lib/sofeyMedia';
+import { useRestingExpression } from '../lib/looks';
 import { TodayFocusCard } from './TodayFocusCard';
 
 interface AssistantChatViewProps {
@@ -125,6 +127,9 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
   darkMode = false,
   onToggleDark,
 }) => {
+  // The home portrait: her breathing loop at rest, and the approved picture for
+  // whatever gesture a message just caused (lib/sofeyMedia.ts).
+  const heartExpression = useRestingExpression();
   const [input, setInput] = useState('');
   // P5.26: attachment strip - JPG/DOC/PDF pills above the input bar.
   const [attachments, setAttachments] = useState<File[]>([]);
@@ -351,7 +356,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
       {/* Dev7 header: avatar, name, two engine pills, day/dark switch, then mode chips */}
       <div className="px-4 sm:px-6 pt-3 pb-2.5 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-3">
-          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-8 h-8" />
+          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-8 h-8" still />
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-display font-semibold text-slate-900 dark:text-slate-100 truncate leading-tight">
               {profile.name}
@@ -457,6 +462,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
               sizeClass="w-[150px] h-[162px]"
               roundedClass="rounded-none"
               objectClass="object-[50%_20%]"
+              slot={EXPRESSION_SLOT[heartExpression]}
             />
             </div>
             <svg className="sofey-heart-outline" viewBox="0 0 150 162" aria-hidden="true" focusable="false">

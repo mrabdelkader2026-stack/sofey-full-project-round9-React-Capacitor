@@ -4,7 +4,8 @@ import { ImagePlus, X } from 'lucide-react';
 import { partOfDay } from '../lib/rhythm';
 import { resizePhoto } from '../lib/story';
 import { EXPRESSION_LABEL, isVideoLook, useExpression, useLookId } from '../lib/looks';
-import { AnimatedFace } from './AnimatedFace';
+import { IDLE_STILL, PART_SLOT } from '../lib/sofeyMedia';
+import { SofeyFace } from './SofeyFace';
 import { CustomLookMedia } from './CustomLookMedia';
 import { isCustomLook, useCustomLooks } from '../lib/customLooks';
 
@@ -77,9 +78,11 @@ export const LivePortrait: React.FC<Props> = ({ src, name, speaking, mood, size 
   const lookId = useLookId();
   const customs = useCustomLooks();
   const custom = isCustomLook(lookId) ? customs.find((l) => l.id === lookId) : undefined;
-  const video = isVideoLook(lookId) || !!custom;
+  // Her scene follows the part of the day from the approved clips. A photo he
+  // picked for that part of the day still wins over the bundled clip.
+  const mapped = !custom && lookId === 'sofey' && !outfits[part];
+  const video = mapped || isVideoLook(lookId) || !!custom;
   const expression = useExpression();
-  const photo = outfits[part] || src;
   const dim = size === 'lg' ? 'w-full aspect-[4/5] max-h-[420px]' : 'w-20 h-24';
 
   const pick = (p: Part) => {
@@ -111,11 +114,11 @@ export const LivePortrait: React.FC<Props> = ({ src, name, speaking, mood, size 
       >
         {custom ? (
           <CustomLookMedia look={custom} label={`${name} portrait`} className="absolute inset-0 w-full h-full" />
-        ) : video ? (
-          <AnimatedFace lookId={lookId} expression={expression} className="absolute inset-0 w-full h-full" label={`${name}, ${EXPRESSION_LABEL[expression]}`} effects={size === 'lg'} />
-        ) : photo ? (
+        ) : mapped ? (
+          <SofeyFace slot={PART_SLOT[part]} label={`${name}, ${part}`} sizeClass="absolute inset-0 w-full h-full" poster={IDLE_STILL} />
+        ) : src ? (
           <img
-            src={photo}
+            src={src}
             alt={`${name} portrait`}
             className="clara-breathe absolute inset-0 w-full h-full object-cover"
             referrerPolicy="no-referrer"
@@ -145,7 +148,7 @@ export const LivePortrait: React.FC<Props> = ({ src, name, speaking, mood, size 
           </div>
         )}
       </div>
-      {editable && !video && (
+      {editable && (
         <div className="mt-2 text-center">
           <button type="button" onClick={() => setEditing((v) => !v)} className="text-xs text-rose-600 dark:text-rose-300 underline">
             {editing ? 'Done' : 'Change her outfit for each time of day'}

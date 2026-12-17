@@ -529,3 +529,4 @@ html[dir="rtl"] :is(p, span, label, button, li, h1, h2, h3, h4, td, th, div) {
   color: #E2923E;
   pointer-events: none;
 }
+

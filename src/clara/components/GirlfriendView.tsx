@@ -333,7 +333,7 @@ export const GirlfriendView: React.FC<GirlfriendViewProps> = ({
               <LivePortrait src={avatarSrc} name={profile.name} speaking={speaking} mood={herMood.mood} size="sm" />
             </div>
             <div className="hidden lg:block">
-              <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-16 h-16" roundedClass="rounded-2xl" />
+              <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-16 h-16" roundedClass="rounded-2xl" still />
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-xs uppercase tracking-wide text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-2 flex-wrap">
