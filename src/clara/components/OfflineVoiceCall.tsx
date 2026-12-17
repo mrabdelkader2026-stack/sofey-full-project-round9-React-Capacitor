@@ -57,7 +57,11 @@ export function plainCallError(detail?: string): string {
     return 'Sofey is not allowed to use the microphone. Allow the microphone for Sofey in Android settings, then tap Try again.';
   }
   if (code === 'mic-busy') {
-    return 'The phone was still using its microphone for something else. Tap Try again.';
+    // Say what happened and keep the phone's own words in brackets: without them
+    // there is no way to tell "another app has the mic" from "our own last turn
+    // has not let go yet", and the two need different fixes.
+    const own = rest ? ` (${rest})` : '';
+    return `The phone was still using its microphone for something else. Tap Try again.${own}`;
   }
   if (code === 'speech-service') {
     return 'This phone has no speech recognition service switched on. Turn on the Google app (Speech Services), then tap Try again.';
@@ -133,6 +137,18 @@ export const OfflineVoiceCall: React.FC<{
   onSwitchToOnline?: () => void;
 }> = ({ open, name, avatarSrc, originalPortrait, greeting, onAsk, onAskStream, onHangUp, onSwitchToOnline }) => {
   const [phase, setPhase] = useState<Phase>('starting');
+  // Backgrounding the call must let go of the microphone. The Android plugin only
+  // calls stopListening() on its recogniser, never destroy(), so a session left
+  // open while the app is in the background keeps the microphone and the next
+  // start comes back as "the phone was still using its microphone".
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibility = () => {
+      if (document.hidden) void stopListening();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
   const [lastHeard, setLastHeard] = useState('');
   const [lastSaid, setLastSaid] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -548,6 +564,7 @@ export const OfflineVoiceCall: React.FC<{
     hangUpRef.current(transcriptRef.current);
   };
   const retry = () => setAttempt((a) => a + 1);
+
 
   /** Resume a restored call: from here on it is a real call again, and it saves again. */
   const resume = () => {

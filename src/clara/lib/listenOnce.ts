@@ -24,7 +24,42 @@ export class SpeechListenError extends Error {
 
 /** How long a held microphone gets to come free before the same locale is tried again. */
 const MIC_RELEASE_MS = 400;
+/**
+ * Waits between start attempts when the phone says the microphone is not ours to
+ * take yet. A recogniser the plugin only "stopped" keeps the audio session until
+ * something destroys it, so the next start can be refused for a second or more.
+ * Three waits, growing, before we report anything to him.
+ */
+const MIC_RETRY_STEPS_MS = [MIC_RELEASE_MS, 900, 1600];
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Let go of the microphone.
+ *
+ * The plugin's stop() only calls stopListening() on its recogniser - it never
+ * cancels or destroys it - and its own stop() never resolves the call. So this is
+ * fire-and-forget on purpose: it is the best we can ask for from here, and the
+ * next start() is what actually destroys the previous session.
+ */
+async function releaseMic(): Promise<void> {
+  try {
+    void SpeechRecognition.stop().catch(() => undefined);
+  } catch {
+    // nothing to release
+  }
+}
+
+/** One start attempt. It does not touch the microphone on failure: the retry path
+ *  below asks for the release, and only when the refusal looks like a held mic. */
+async function startOnce(tag: string): Promise<string> {
+  nativeListening = true;
+  try {
+    const res = await SpeechRecognition.start({ language: tag, maxResults: 1, partialResults: false, popup: false });
+    return (res?.matches?.[0] || '').trim();
+  } finally {
+    nativeListening = false;
+  }
+}
 
 /**
  * Locales to try for one listening turn, in order.
@@ -85,48 +120,51 @@ export async function listenOnce(lang = navigator.language || 'en-US'): Promise<
     let lastError: unknown = null;
     for (let i = 0; i < chain.length; i += 1) {
       const tag = chain[i] as string;
-      try {
-        nativeListening = true;
-        const res = await SpeechRecognition.start({ language: tag, maxResults: 1, partialResults: false, popup: false });
-        return (res?.matches?.[0] || '').trim();
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err || '');
-        if (/abort|cancel|not listening|no recognition/i.test(message)) return '';
-        if (looksLikePermissionProblem(message)) {
-          // Our own microphone permission was granted a moment ago, so a refusal
-          // here usually means the previous recogniser session (or the barge-in
-          // probe) still holds the microphone. Let it go, re-check our own grant,
-          // and give this locale one more start before reporting anything.
-          await sleep(MIC_RELEASE_MS);
+      let message = '';
+      let heard: string | null = null;
+      // A refusal that means "the microphone is not free yet" is retried here, with
+      // the microphone asked to let go between attempts. Our own previous turn, the
+      // barge-in probe and the system's speech service all hand the microphone back
+      // late, so one retry after 400 ms was not enough and the call gave up while the
+      // phone was about to be free.
+      for (let attempt = 0; attempt <= MIC_RETRY_STEPS_MS.length && heard === null; attempt += 1) {
+        try {
+          heard = await startOnce(tag);
+        } catch (err) {
+          message = err instanceof Error ? err.message : String(err || '');
+          if (/abort|cancel|not listening|no recognition/i.test(message)) return '';
+          const held = looksLikePermissionProblem(message) || /busy|in use/i.test(message);
+          if (!held) {
+            lastError = err;
+            break;
+          }
+          if (attempt < MIC_RETRY_STEPS_MS.length) {
+            // Ask the phone to let the microphone go, then give it time to do it.
+            await releaseMic();
+            await sleep(MIC_RETRY_STEPS_MS[attempt] as number);
+            continue;
+          }
+          // Out of attempts. Only now is it true to say the microphone stayed busy,
+          // and only after checking that our own grant is not the problem.
           const now = await SpeechRecognition.checkPermissions().catch(() => ({ speechRecognition: 'granted' }));
           if (now.speechRecognition !== 'granted') {
             throw new SpeechListenError('mic-denied', 'Microphone access for Sofey is off.');
           }
-          try {
-            nativeListening = true;
-            const res = await SpeechRecognition.start({ language: tag, maxResults: 1, partialResults: false, popup: false });
-            return (res?.matches?.[0] || '').trim();
-          } catch (retryErr) {
-            const retryMessage = retryErr instanceof Error ? retryErr.message : String(retryErr || '');
-            if (/abort|cancel|not listening|no recognition/i.test(retryMessage)) return '';
-            throw new SpeechListenError('mic-busy', retryMessage || message);
-          } finally {
-            nativeListening = false;
-          }
+          throw new SpeechListenError('mic-busy', message || 'The microphone stayed busy.');
         }
-        if (/recognition service|service unavailable|not available/i.test(message)) {
-          throw new Error('The phone speech-recognition service is unavailable. Enable Google Speech Services or install the language pack for this language.');
-        }
-        lastError = err;
-        // Only a locale-shaped failure is worth another attempt; anything else
-        // (busy, audio, network) is reported as it is.
-        if (!looksLikeLocaleProblem(message) || i === chain.length - 1) {
-          // Tagged so the loop can count it apart from real silence.
-          if (looksLikeNoMatch(message)) throw new SpeechListenError('no-match', message);
-          throw err;
-        }
-      } finally {
-        nativeListening = false;
+      }
+      if (heard !== null) return heard;
+      const failed = lastError as Error | null;
+      const failedMessage = failed instanceof Error ? failed.message : message;
+      if (/recognition service|service unavailable|not available/i.test(failedMessage)) {
+        throw new Error('The phone speech-recognition service is unavailable. Enable Google Speech Services or install the language pack for this language.');
+      }
+      // Only a locale-shaped failure is worth another attempt with another tag;
+      // anything else (audio, network) is reported as it is.
+      if (!looksLikeLocaleProblem(failedMessage) || i === chain.length - 1) {
+        // Tagged so the loop can count it apart from real silence.
+        if (looksLikeNoMatch(failedMessage)) throw new SpeechListenError('no-match', failedMessage);
+        throw failed ?? new Error(failedMessage || 'The phone could not start listening.');
       }
     }
     throw lastError ?? new Error('The phone could not start listening.');
