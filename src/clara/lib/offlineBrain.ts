@@ -311,7 +311,7 @@ async function loadNativeFromPath(path: string, onProgress?: (fraction: number) 
     model: path,
     n_ctx: contextForDevice(),
     n_threads: threadCount,
-    n_batch: 128,
+    n_batch: 256,
     n_gpu_layers: 0,
     use_mmap: true,
     use_mlock: false,
@@ -553,7 +553,7 @@ export async function loadImportedBrain(id: string, onProgress?: (fraction: numb
           model: record.nativePath,
           n_ctx: contextSize,
           n_threads: threadCount,
-          n_batch: 128,
+          n_batch: 256,
           n_gpu_layers: 0,
           use_mmap: true,
           use_mlock: false,
@@ -648,6 +648,12 @@ export interface BrainOptions {
   temperature?: number;
   /** How many past turns to keep (default 10). */
   turns?: number;
+  /**
+   * Called with the text shown so far; returning true ends the reply there. Used to
+   * stop a phone-sized model at a finished sentence instead of letting it run to its
+   * token budget, which is where most of the wait came from.
+   */
+  softStop?: (soFar: string) => boolean;
 }
 
 /** Removes hidden reasoning blocks that some models (Qwen 3/3.5) emit. */
@@ -696,9 +702,15 @@ export async function brainReply(
         raw += token;
         const shown = stripThinking(raw);
         if (shown) onToken?.(shown);
+        if (!softStopped && shown && opts.softStop?.(shown)) {
+          softStopped = true;
+          // Stop at the next token boundary; the reply so far is kept.
+          void nativeLlamaContext?.stopCompletion?.().catch(() => undefined);
+        }
       }
     };
     const sampling = { n_predict: opts.maxTokens ?? 220, temperature: opts.temperature ?? 0.8, top_p: 0.9, top_k: 40 };
+    let softStopped = false;
     const withOwnPrompt = () => {
       const family = chatFamilyOf(loadedModelHint());
       return {
@@ -752,6 +764,7 @@ export async function brainReply(
       raw += t;
       const shown = stripThinking(raw);
       if (shown) onToken?.(shown);
+      if (shown && opts.softStop?.(shown)) break;
     }
   }
   return stripThinking(raw).trim();

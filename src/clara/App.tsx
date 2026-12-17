@@ -192,7 +192,7 @@ function nowTimeLabel(): string {
 /** How long the on-device model gets before the app says something is wrong.
  *  A 0.5B model answers in a few seconds; a 2B one on a slow phone can take half a
  *  minute, so the hint comes early and the ceiling is generous. */
-const BRAIN_FIRST_TOKEN_MS = 12000;
+const BRAIN_FIRST_TOKEN_MS = 4000;
 const BRAIN_CEILING_MS = 180000;
 
 export default function App() {
@@ -1242,11 +1242,14 @@ export default function App() {
           // Every on-device turn re-reads its whole prompt (this binding has no
           // cache_prompt), so the history is the most expensive part of the wait.
           // Six turns instead of eight, and a cap on each one's length.
+          // Latency on a phone is mostly tokens: every past turn is re-read by the
+          // engine before the first new token (this engine keeps no prompt cache),
+          // so the window is short on purpose: four turns, 260 characters each.
           const history = (options?.skipUserAppend ? messages.slice(0, -1) : messages)
-            .slice(-6)
+            .slice(-4)
             .map((m) => ({
               role: m.role === 'user' ? ('user' as const) : ('assistant' as const),
-              content: m.text.slice(0, 400),
+              content: m.text.slice(0, 260),
             }));
           const herMood = herMoodToday();
           const role =
@@ -1333,9 +1336,18 @@ export default function App() {
           const baseGen = genOptions(profile, mode);
           // A two-word message does not need a 250-token answer. Shorter generation is
           // the wait he actually feels. Work mode keeps its full budget.
-          const gen = mode === 'assistant' || text.trim().length > 24
+          const gen = mode === 'assistant'
             ? baseGen
-            : { ...baseGen, maxTokens: Math.min(baseGen.maxTokens, 110) };
+            : { ...baseGen, maxTokens: Math.min(baseGen.maxTokens, text.trim().length > 24 ? 80 : 56) };
+          // Even inside that budget, stop at the first finished sentence once there is
+          // a real one. The persona asks for one to three sentences; letting the model
+          // run to the cap was the other half of the wait.
+          const softStop = (soFar: string) => {
+            const t = soFar.trim();
+            return t.length >= 90 && /[.!?…]["'”’)]?$/.test(t);
+          };
+          const promptChars = system.length + history.reduce((n, h) => n + h.content.length, 0) + text.length;
+          let firstTokenAt = 0;
           let ceilingTimer: number | undefined;
           const ceiling = new Promise<never>((_, reject) => {
             ceilingTimer = window.setTimeout(() => {
@@ -1349,6 +1361,7 @@ export default function App() {
               system,
               [...history, { role: 'user', content: text }],
               (soFar) => {
+                if (!firstTokenAt) firstTokenAt = Date.now();
                 firstTokenSeen = true;
                 if (!stream) {
                   // Plain chat: live typing, coalesced to one paint per frame.
@@ -1365,7 +1378,7 @@ export default function App() {
                 }
               },
               controller.signal,
-              gen
+              { ...gen, softStop }
             );
             // Abandoned on a timeout: the generation may still be running, and its
             // rejection must never surface as an unhandled one.
@@ -1389,7 +1402,16 @@ export default function App() {
             if (shouldSpeak) void playSpeech(emptyText, id, true);
             return emptyText;
           }
-          setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: final, actionSummaries: ['Answered by on-device AI'] } : m)));
+          // What the wait was actually made of, in the thread: how much text the
+          // engine had to read before its first token, then how long the writing
+          // took. Without this the next report is a guess again.
+          const prefillS = firstTokenAt ? ((firstTokenAt - startedAt) / 1000).toFixed(0) : '?';
+          const totalS = ((Date.now() - startedAt) / 1000).toFixed(0);
+          // Only slow turns carry the numbers; a quick one stays uncluttered.
+          const summary = Number(totalS) >= 15
+            ? `On-device AI · ${promptChars} chars read in ${prefillS}s · reply ${final.length} chars, ${totalS}s total`
+            : 'Answered by on-device AI';
+          setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: final, actionSummaries: [summary] } : m)));
           if (shouldSpeak) void playSpeech(final, id, true);
           return final;
         } catch (err) {
