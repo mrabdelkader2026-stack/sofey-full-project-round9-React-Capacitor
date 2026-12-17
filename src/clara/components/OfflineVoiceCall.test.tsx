@@ -2,7 +2,11 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../lib/listenOnce', () => ({
+// Partial mock on purpose: the component also imports phoneSupportsLanguage and
+// SpeechListenError from this module, and a bare replacement leaves them undefined,
+// which vitest reports as an unhandled error and the CI job fails on.
+vi.mock('../lib/listenOnce', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/listenOnce')>()),
   listenOnce: vi.fn(),
   stopListening: vi.fn(async () => undefined),
   ensureMicPermission: vi.fn(async () => true),

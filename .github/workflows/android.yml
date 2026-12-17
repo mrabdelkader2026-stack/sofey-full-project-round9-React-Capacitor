@@ -116,6 +116,7 @@ jobs:
         run: |
           tag="debug-${GITHUB_SHA::7}"
           gh release create "$tag" android/app/build/outputs/apk/debug/app-debug.apk \
+            --target "$GITHUB_SHA" \
             --title "Sofey debug APK ${tag}" \
             --notes "Built from ${GITHUB_SHA} on ${GITHUB_REF_NAME}." \
             --repo "$GITHUB_REPOSITORY" || gh release upload "$tag" android/app/build/outputs/apk/debug/app-debug.apk --clobber --repo "$GITHUB_REPOSITORY"
