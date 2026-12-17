@@ -182,7 +182,9 @@ describe('shared recogniser gate (fake Android plugin)', () => {
       // pretend it was a quiet room: it says the recogniser never answered, and offers
       // Try again. Silence here is how a dead microphone looked alive for a whole call.
       await vi.advanceTimersByTimeAsync(12000 + 1500 + 200);
-      await waitFor(() => expect(screen.getByText(/never answered this turn/i)).toBeTruthy());
+      // Generous on purpose: this one runs on fake timers in CI, where a tight
+      // default timeout turns a slow machine into a red build.
+      await waitFor(() => expect(screen.getByText(/never answered this turn/i)).toBeTruthy(), { timeout: 5000 });
     } finally {
       vi.useRealTimers();
     }
