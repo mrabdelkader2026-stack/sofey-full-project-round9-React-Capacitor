@@ -193,6 +193,8 @@ function nowTimeLabel(): string {
  *  A 0.5B model answers in a few seconds; a 2B one on a slow phone can take half a
  *  minute, so the hint comes early and the ceiling is generous. */
 const BRAIN_FIRST_TOKEN_MS = 4000;
+/** No single chat reply may run past this, however slowly the phone writes. */
+const CHAT_DEADLINE_MS = 20000;
 const BRAIN_CEILING_MS = 180000;
 
 export default function App() {
@@ -1265,6 +1267,8 @@ export default function App() {
           const layer1Core = [
             `You are ${profile.name}, ${role}.`,
             'Always reply in the same language the user writes in. Supported conversation languages are Arabic, English, and French; detect the user language automatically and stay consistent unless asked to switch.',
+            // He was called "sis" once. Family words from a companion read as a mistake.
+            'Never call him brother, sis, bro, buddy, mate or any family word unless he calls you that first; use his name or no address at all.',
             dialectPromptLine(dialect),
           ].join('\n');
           const layer2Mode = `${lengthLine(profile, mode)}\n${personaStyleLine(profile)}`;
@@ -1378,7 +1382,7 @@ export default function App() {
                 }
               },
               controller.signal,
-              { ...gen, softStop }
+              { ...gen, softStop, deadlineMs: CHAT_DEADLINE_MS }
             );
             // Abandoned on a timeout: the generation may still be running, and its
             // rejection must never surface as an unhandled one.
@@ -1405,11 +1409,15 @@ export default function App() {
           // What the wait was actually made of, in the thread: how much text the
           // engine had to read before its first token, then how long the writing
           // took. Without this the next report is a guess again.
-          const prefillS = firstTokenAt ? ((firstTokenAt - startedAt) / 1000).toFixed(0) : '?';
+          const prefillS = firstTokenAt ? ((firstTokenAt - startedAt) / 1000).toFixed(0) : '';
           const totalS = ((Date.now() - startedAt) / 1000).toFixed(0);
-          // Only slow turns carry the numbers; a quick one stays uncluttered.
+          // Only slow turns carry the numbers; a quick one stays uncluttered. When the
+          // engine never handed a token over, say that plainly instead of printing "?".
+          const readPart = prefillS
+            ? `${promptChars} chars read in ${prefillS}s`
+            : `${promptChars} chars read in one piece`;
           const summary = Number(totalS) >= 15
-            ? `On-device AI · ${promptChars} chars read in ${prefillS}s · reply ${final.length} chars, ${totalS}s total`
+            ? `On-device AI · ${readPart} · reply ${final.length} chars, ${totalS}s total`
             : 'Answered by on-device AI';
           setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: final, actionSummaries: [summary] } : m)));
           if (shouldSpeak) void playSpeech(final, id, true);

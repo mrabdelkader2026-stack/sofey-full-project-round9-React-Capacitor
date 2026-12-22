@@ -230,6 +230,10 @@ export interface CallLoopDeps {
   maxChunk?: number;
   /** Recogniser retries before we give up and show an error. */
   listenRetryLimit?: number;
+  /** Consecutive "no match" turns before the call stops and says why. */
+  noMatchLimit?: number;
+  /** Wait between those turns, so a fast refusal cannot spin the loop. */
+  noMatchBackoffMs?: number;
   /** Re-asks the brain once before apologising. */
   thinkRetryLimit?: number;
   /** First retry delay in ms; doubles each attempt. */
@@ -418,6 +422,14 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
           consecutiveNoMatch += 1;
           consecutiveSilence = 0;
           deps.onNoMatch?.(consecutiveNoMatch, errorText(err));
+          // A recogniser that answers "no match" instantly turns the loop into a hot
+          // retry: the screen never changes and the phone is hammered. Wait, and stop
+          // after a few with the real error instead of listening for ever.
+          if (consecutiveNoMatch >= (cfg.noMatchLimit ?? 5)) {
+            send({ type: 'listen-failed', retryable: false }, errorText(err));
+            return { kind: 'stop' };
+          }
+          await sleep(cfg.noMatchBackoffMs ?? 1200);
           send({ type: 'silence' });
           attempt = 0;
           continue;

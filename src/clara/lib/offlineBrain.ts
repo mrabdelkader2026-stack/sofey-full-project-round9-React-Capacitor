@@ -23,53 +23,71 @@ export interface BrainModel {
 
 export const BRAIN_MODELS: BrainModel[] = [
   {
-    // Light used to be Qwen3.5-0.8B. The llama.cpp build bundled in llama-cpp-pro
-    // 0.2.4 has no qwen35 support, so that tier could download and then never
-    // load. Qwen2.5-0.5B is the closest match in size (491 MB against 507 MB),
-    // the same download and the fastest generation, and qwen2 is in that build.
-    id: 'qwen-0.5b',
+    // Three tiers for a phone with room to spare. Every one of them is an
+    // architecture the bundled llama.cpp (llama-cpp-pro 0.2.4) can load: qwen2 and
+    // gemma3. Qwen3.5 is gone for good - that engine has no qwen35 support, so the
+    // tier could download and then never load, which is the "Not supported yet" row
+    // he kept seeing.
+    id: 'qwen-1.5b',
     label: 'Light',
-    sizeLabel: '491 MB',
-    url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
-    note: 'Smallest and fastest tier. Chat, quick answers and short rewrites; supports many languages, including Arabic.',
+    sizeLabel: '1.1 GB',
+    url: 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf',
+    note: 'The fastest tier that still holds a real conversation, with good Arabic. Pick it when you want the quickest answers.',
     arch: 'qwen2',
   },
   {
-    id: 'gemma3-1b',
+    id: 'qwen2.5-3b',
     label: 'Balanced',
-    sizeLabel: '768 MB',
-    url: 'https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf',
-    note: 'Warm, natural girlfriend chat and good writing.',
-    arch: 'gemma3',
+    sizeLabel: '2.1 GB',
+    url: 'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf',
+    note: 'The default on a 12 GB phone: natural chat, good Arabic, and still quick. This is the tier to keep loaded.',
+    arch: 'qwen2',
   },
   {
-    id: 'qwen35-2b',
+    id: 'gemma3-4b',
     label: 'Smart',
-    sizeLabel: '1.2 GB',
-    url: 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf',
-    note: 'More capable for work tasks, but may cause memory pressure on a 6 GB phone. Test only after the Light model.',
-    arch: 'qwen35',
+    sizeLabel: '2.5 GB',
+    url: 'https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf',
+    note: 'The richest writing and the best English of the three. Slower than Balanced, and comfortable on 12 GB.',
+    arch: 'gemma3',
   },
   // Older models: still usable if you already downloaded them.
   {
-    id: 'llama-1b',
+    id: 'qwen-0.5b',
+    label: 'Light (old)',
+    sizeLabel: '491 MB',
+    url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
+    note: 'Previous smallest tier.',
+    arch: 'qwen2',
+    legacy: true,
+  },
+  {
+    id: 'gemma3-1b',
     label: 'Balanced (old)',
+    sizeLabel: '768 MB',
+    url: 'https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf',
+    note: 'Previous balanced model.',
+    arch: 'gemma3',
+    legacy: true,
+  },
+  {
+    id: 'llama-1b',
+    label: 'Balanced (older)',
     sizeLabel: '808 MB',
     url: 'https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf',
     note: 'Previous balanced model.',
     arch: 'llama',
     legacy: true,
   },
-  {
-    id: 'qwen-1.5b',
-    label: 'Best (old)',
-    sizeLabel: '1.1 GB',
-    url: 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf',
-    note: 'Previous best model.',
-    arch: 'qwen2',
-    legacy: true,
-  },
 ];
+
+/** The tier this phone should run: sized by the memory it actually has. */
+export function recommendedTier(ramGb: number): { id: string; label: string } {
+  // 10 GB and up gets the 3B, everything smaller gets the 1.5B. A legacy tier is
+  // never recommended: it may not even be on the phone.
+  if (ramGb >= 10) return { id: 'qwen2.5-3b', label: 'Balanced' };
+  return { id: 'qwen-1.5b', label: 'Light' };
+}
 
 const KEY = 'clara_brain_v1';
 type Saved = { modelId: string | null; autoLoad: boolean };
@@ -648,6 +666,8 @@ export interface BrainOptions {
   temperature?: number;
   /** How many past turns to keep (default 10). */
   turns?: number;
+  /** Hard wall-clock limit for one reply, in ms. The text so far is kept. */
+  deadlineMs?: number;
   /**
    * Called with the text shown so far; returning true ends the reply there. Used to
    * stop a phone-sized model at a finished sentence instead of letting it run to its
@@ -711,6 +731,16 @@ export async function brainReply(
     };
     const sampling = { n_predict: opts.maxTokens ?? 220, temperature: opts.temperature ?? 0.8, top_p: 0.9, top_k: 40 };
     let softStopped = false;
+    // A phone can be slow enough that a token budget alone is not a time limit:
+    // a short reply at two tokens a second still runs long. This stops the engine
+    // at the clock and keeps what it has already written.
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    if (opts.deadlineMs && opts.deadlineMs > 0) {
+      deadlineTimer = setTimeout(() => {
+        softStopped = true;
+        void nativeLlamaContext?.stopCompletion?.().catch(() => undefined);
+      }, opts.deadlineMs);
+    }
     const withOwnPrompt = () => {
       const family = chatFamilyOf(loadedModelHint());
       return {
@@ -744,6 +774,7 @@ export async function brainReply(
       }
       return stripTurnMarkers(stripThinking(result?.content || result?.text || raw)).trim();
     } finally {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
       signal?.removeEventListener('abort', stopNative);
     }
   }

@@ -1,8 +1,8 @@
 // @ts-nocheck -- ported verbatim from the original Clara app
 import React, { useEffect, useState } from 'react';
 import { Cpu, Download, Loader2, Trash2, CheckCircle2 } from 'lucide-react';
-import { assessImportedModel, BRAIN_MODELS, brainArchSupported, brainModelId, brainReady, downloadedModels, importedBrainModels, importNativeBrainFile, loadBrain, loadBrainFile, loadImportedBrain, onBrainChange, removeBrainModel, removeImportedBrain, unloadBrain } from '../lib/offlineBrain';
-import { nativeModelFilesAvailable } from '../lib/nativeModelFiles';
+import { assessImportedModel, BRAIN_MODELS, brainArchSupported, brainModelId, brainReady, downloadedModels, importedBrainModels, importNativeBrainFile, loadBrain, loadBrainFile, loadImportedBrain, onBrainChange, recommendedTier, removeBrainModel, removeImportedBrain, unloadBrain } from '../lib/offlineBrain';
+import { deviceRamGb, nativeModelFilesAvailable } from '../lib/nativeModelFiles';
 import { hasInternet } from '../lib/connectivity';
 
 const card = 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 min-w-0';
@@ -14,6 +14,12 @@ export const OfflineBrainCard: React.FC<{ personaName: string; online: boolean }
   const [progress, setProgress] = useState(0);
   const [, force] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // The phone's real memory, not the WebView's capped 8 GB figure.
+  const [ramGb, setRamGb] = useState(0);
+  useEffect(() => {
+    void deviceRamGb().then((gb) => setRamGb(gb || Number((navigator as any).deviceMemory || 0)));
+  }, []);
+  const rec = recommendedTier(ramGb || Number((navigator as any).deviceMemory || 0));
 
   useEffect(() => {
     const refresh = () => { void downloadedModels().then(setHave); void importedBrainModels().then(setImported).catch(() => setImported([])); };
@@ -87,6 +93,13 @@ export const OfflineBrainCard: React.FC<{ personaName: string; online: boolean }
       <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
         Import a GGUF model from this device. Imported files stay in this device's private library; copy and import a model separately on each device. Once a compatible model is loaded, {personaName} can reply locally without internet.
       </p>
+      {ramGb > 0 && (
+        <p className="text-xs mt-2 text-slate-600 dark:text-slate-300">
+          This phone: <span className="font-medium">{ramGb} GB RAM</span> · recommended tier:{' '}
+          <span className="font-medium">{rec.label}</span>
+          {BRAIN_MODELS.find((m) => m.id === rec.id)?.sizeLabel ? ` (${BRAIN_MODELS.find((m) => m.id === rec.id)?.sizeLabel})` : ''}
+        </p>
+      )}
       <p className="text-xs text-slate-500 mt-2">Android GGUF imports use the native llama.cpp engine. There is no Sofey file-size cap: you can import and try any GGUF; actual loading success depends on your phone's available memory and the model.</p>
       <p className="text-xs mt-2">
         Status:{' '}
@@ -129,8 +142,9 @@ export const OfflineBrainCard: React.FC<{ personaName: string; online: boolean }
             <li key={m.id} className={`rounded-xl border p-3 ${isLoaded ? 'border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20' : 'border-slate-200 dark:border-slate-800'}`}>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold flex items-center gap-1.5">
-                    {m.label} <span className="text-xs font-normal text-slate-500">{m.sizeLabel}</span>
+                  <p className="text-sm font-semibold flex items-center gap-1.5 flex-wrap">
+                    {m.label} <span className="text-xs font-normal text-slate-500 whitespace-nowrap">{m.sizeLabel}</span>
+                    {m.id === rec.id && <span className="text-[10px] uppercase tracking-wide rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 px-2 py-0.5 whitespace-nowrap">Recommended</span>}
                     {isLoaded && <CheckCircle2 className="w-4 h-4 text-emerald-500" />}
                   </p>
                   <p className="text-xs text-slate-500">{m.note}</p>

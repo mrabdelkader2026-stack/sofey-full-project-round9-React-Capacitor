@@ -93,6 +93,10 @@ async function listenWithTimeout(lang: string, onEvidence: (line: string) => voi
   onEvidence('turn open · waiting for speech');
   const p = listenOnce(lang);
   p.catch(() => undefined);
+  // The plugin's "recogniser ready" callback is empty, so nothing tells us the mic is
+  // actually open. If start has not been refused after a moment, say so: that is the
+  // difference between "listening and you are silent" and "it never started".
+  const openTimer = setTimeout(() => onEvidence(`mic open · ${lang} · waiting for you to speak`), 1500);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<'timeout'>((r) => { timer = setTimeout(() => r('timeout'), LISTEN_TIMEOUT_MS); });
   try {
@@ -107,6 +111,7 @@ async function listenWithTimeout(lang: string, onEvidence: (line: string) => voi
     return late;
   } finally {
     if (timer) clearTimeout(timer);
+    clearTimeout(openTimer);
   }
 }
 
@@ -444,12 +449,27 @@ export const OfflineVoiceCall: React.FC<{
             // Wait for hands-free to finish parking before touching the one
             // recogniser: idle() only waits for a start in flight, parked() also
             // waits for its stop to settle.
+            const parkStarted = Date.now();
             await handsFreeParked();
             parked = true;
+            if (Date.now() - parkStarted > 1400) {
+              // The other consumer of this plugin's single recogniser did not let go.
+              // Recording it here is what turns a guess into a fact on his screen.
+              setEvidence('hands-free still holding the mic');
+            }
             if (!alive.current) return '';
           }
           heardAudioRef.current = false;
-          const heard = await listenWithTimeout(languageRef.current, (line) => setEvidence(line));
+          let heard = '';
+          try {
+            heard = await listenWithTimeout(languageRef.current, (line) => setEvidence(line));
+          } catch (err) {
+            // A thrown turn used to leave the line frozen on "waiting for speech",
+            // which is exactly what a dead recogniser looked like for a whole call.
+            const detail = err instanceof Error ? err.message : String(err || 'no reason given');
+            setEvidence(`turn failed · ${languageRef.current} · ${detail}`);
+            throw err;
+          }
           setEvidence(
             heard.trim()
               ? 'turn open · heard words'
