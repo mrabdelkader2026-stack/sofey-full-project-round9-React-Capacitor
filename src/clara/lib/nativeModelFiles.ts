@@ -23,8 +23,6 @@ export interface NativeModelStatus {
 
 interface SofeyModelFilesPlugin {
   pickModel(): Promise<NativeModelFile>;
-  /** Total physical memory in GB (the WebView's own figure is capped at 8). */
-  deviceRam(): Promise<{ totalGb: number }>;
   deleteModel(options: { path: string }): Promise<void>;
   /** Downloads a catalog model into app-private storage. Resumable and size-checked. */
   downloadModel(options: {
@@ -108,16 +106,5 @@ export async function onNativeModelProgress(
     return await NativeFiles.addListener('downloadProgress', listener);
   } catch {
     return null;
-  }
-}
-
-/** The phone's real total memory in GB, or 0 when the bridge is not there. */
-export async function deviceRamGb(): Promise<number> {
-  try {
-    if (!Capacitor.isNativePlatform()) return 0;
-    const res = await NativeFiles.deviceRam();
-    return Number(res?.totalGb) || 0;
-  } catch {
-    return 0;
   }
 }

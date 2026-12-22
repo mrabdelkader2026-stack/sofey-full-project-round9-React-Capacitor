@@ -26,24 +26,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(name = "SofeyModelFiles")
 public class SofeyModelFilesPlugin extends Plugin {
-    /**
-     * Total physical memory in GB. The browser figure Android exposes to a WebView is
-     * capped at 8, so the Engine screen reads the real number from here.
-     */
-    @PluginMethod
-    public void deviceRam(PluginCall call) {
-        try {
-            android.app.ActivityManager am = (android.app.ActivityManager) getContext().getSystemService(android.content.Context.ACTIVITY_SERVICE);
-            android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
-            am.getMemoryInfo(info);
-            JSObject out = new JSObject();
-            out.put("totalGb", Math.round((info.totalMem / 1073741824.0) * 10.0) / 10.0);
-            call.resolve(out);
-        } catch (Exception error) {
-            call.reject("Could not read the phone's memory: " + error.getMessage(), error);
-        }
-    }
-
     @PluginMethod
     public void deleteModel(PluginCall call) {
         String path = call.getString("path");

@@ -83,9 +83,9 @@ export const BRAIN_MODELS: BrainModel[] = [
 
 /** The tier this phone should run: sized by the memory it actually has. */
 export function recommendedTier(ramGb: number): { id: string; label: string } {
-  // 10 GB and up gets the 3B, everything smaller gets the 1.5B. A legacy tier is
+  // 8 GB and up gets the 3B, everything smaller gets the 1.5B. A legacy tier is
   // never recommended: it may not even be on the phone.
-  if (ramGb >= 10) return { id: 'qwen2.5-3b', label: 'Balanced' };
+  if (ramGb >= 8) return { id: 'qwen2.5-3b', label: 'Balanced' };
   return { id: 'qwen-1.5b', label: 'Light' };
 }
 
