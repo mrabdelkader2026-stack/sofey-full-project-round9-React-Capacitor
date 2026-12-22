@@ -40,7 +40,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     label: 'Balanced',
     sizeLabel: '2.1 GB',
     url: 'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf',
-    note: 'The default on a 12 GB phone: natural chat, good Arabic, and still quick. This is the tier to keep loaded.',
+    note: 'The default for a cold phone: natural chat, good Arabic, and still quick. Keep this one loaded unless the phone is on a cooler.',
     arch: 'qwen2',
   },
   {
@@ -48,7 +48,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     label: 'Smart',
     sizeLabel: '2.5 GB',
     url: 'https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf',
-    note: 'The richest writing and the best English of the three. Slower than Balanced, and comfortable on 12 GB.',
+    note: 'The richest writing and the best English of the three. Slower than Balanced; fine for long sessions on a 12 GB phone with a cooling fan, which is what the GT 50 Pro has.',
     arch: 'gemma3',
   },
   // Older models: still usable if you already downloaded them.
