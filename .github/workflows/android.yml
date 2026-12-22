@@ -120,10 +120,16 @@ jobs:
           name: sofey-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          # Three days is enough for a build he installs tonight, and it stops the
+          # artifact store filling up until the upload step itself fails.
+          retention-days: 3
 
       # A phone-ready download that does not need an Actions login: the APK is
       # attached to a release tagged with the commit. It never fails the build.
       - name: Publish the APK on a release
+        # The release is the only way he gets the APK, so it must run even when the
+        # artifact upload above fails. A full artifact quota once cost him a build.
+        if: always()
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
