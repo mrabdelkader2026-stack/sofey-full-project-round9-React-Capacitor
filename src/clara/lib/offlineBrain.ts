@@ -395,7 +395,9 @@ async function downloadCatalogModelNative(model: BrainModel, onProgress?: (fract
   const stalled = new Promise<never>((_, reject) => {
     watchdog = setInterval(() => {
       if (Date.now() - lastProgressAt > DOWNLOAD_STALL_MS) {
-        reject(new Error('The download stopped responding. The part already downloaded is kept: tap Use again to carry on from there, or check the connection.'));
+        // Say only what is true on every path: a network stop keeps the part, a bad
+        // file does not, and the card cannot tell which from here.
+        reject(new Error('The download stopped responding. Tap Use again: whatever arrived is reused if the file on disk is still valid.'));
       }
     }, 5000);
   });
@@ -471,11 +473,20 @@ export async function loadBrain(id: string, onProgress?: (fraction: number) => v
         saveBrainPrefs({ ...loadBrainPrefs(), modelId: id, autoLoad: true });
         return;
       } catch (error) {
-        // Fall through to WebAssembly on the same tier. The file on disk is kept.
         if (nativeLlamaContext?.release) await nativeLlamaContext.release().catch(() => undefined);
         nativeLlamaContext = null;
         loadedId = null;
         nativeFailure = error instanceof Error ? error.message : String(error);
+        // Above a gigabyte the WebAssembly path cannot work: the whole file has to be
+        // held in browser memory and any drop ends as the browser's "Failed to fetch".
+        // Falling back there replaced a real reason with a worse one, so the tier says
+        // what actually happened instead.
+        const tierBytes = model.bytes
+          ?? Math.round(parseFloat(model.sizeLabel) * (model.sizeLabel.includes('GB') ? 1073741824 : 1048576));
+        if (Number.isFinite(tierBytes) && tierBytes > 1073741824) {
+          throw new Error(`${nativeFailure} (A ${model.sizeLabel} model cannot be loaded in the browser fallback, so it was not attempted.)`);
+        }
+        // Small enough to try in the browser. The file on disk is kept.
         console.warn('Native model load failed, falling back to WebAssembly:', nativeFailure);
       }
     }
