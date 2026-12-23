@@ -1340,9 +1340,19 @@ export default function App() {
           const baseGen = genOptions(profile, mode);
           // A two-word message does not need a 250-token answer. Shorter generation is
           // the wait he actually feels. Work mode keeps its full budget.
+          // The very first reply in a conversation is the one that sets the tone, and a
+          // high temperature there is what turns it into rambling. Hold it at 0.8.
+          const priorTurns = options?.skipUserAppend ? messages.slice(0, -1) : messages;
+          const firstReply = !priorTurns.some((m) => m.role === 'assistant');
           const gen = mode === 'assistant'
             ? baseGen
-            : { ...baseGen, maxTokens: Math.min(baseGen.maxTokens, text.trim().length > 24 ? 80 : 56) };
+            : {
+                ...baseGen,
+                maxTokens: Math.min(baseGen.maxTokens, text.trim().length > 24 ? 80 : 56),
+                temperature: firstReply ? Math.min(baseGen.temperature, 0.8) : baseGen.temperature,
+              };
+          // What the engine reported about this turn: which one ran it, and how fast.
+          let engineStats: { engine: 'native' | 'web'; predictedPerSecond?: number; predictedN?: number; promptN?: number; timedOut?: boolean } | null = null;
           // Even inside that budget, stop at the first finished sentence once there is
           // a real one. The persona asks for one to three sentences; letting the model
           // run to the cap was the other half of the wait.
@@ -1382,7 +1392,7 @@ export default function App() {
                 }
               },
               controller.signal,
-              { ...gen, softStop, deadlineMs: CHAT_DEADLINE_MS }
+              { ...gen, softStop, deadlineMs: CHAT_DEADLINE_MS, onStats: (stats) => { engineStats = stats; } }
             );
             // Abandoned on a timeout: the generation may still be running, and its
             // rejection must never surface as an unhandled one.
@@ -1416,9 +1426,16 @@ export default function App() {
           const readPart = prefillS
             ? `${promptChars} chars read in ${prefillS}s`
             : `${promptChars} chars read in one piece`;
+          // Name the engine and its speed: "native" and "web" are six times apart, and
+          // without this the wait cannot be told from the wrong engine.
+          const speed = (engineStats as { engine: 'native' | 'web'; predictedPerSecond?: number } | null);
+          const enginePart = speed
+            ? `${speed.engine === 'native' ? 'native' : 'web (slow)'}${speed.predictedPerSecond ? `, ${speed.predictedPerSecond.toFixed(1)} tok/s` : ''}`
+            : 'engine unknown';
+          const cut = (engineStats as { timedOut?: boolean } | null)?.timedOut ? ' · stopped at the time limit' : '';
           const summary = Number(totalS) >= 15
-            ? `On-device AI · ${readPart} · reply ${final.length} chars, ${totalS}s total`
-            : 'Answered by on-device AI';
+            ? `On-device AI (${enginePart}) · ${readPart} · reply ${final.length} chars, ${totalS}s total${cut}`
+            : `On-device AI (${enginePart})${cut}`;
           setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: final, actionSummaries: [summary] } : m)));
           if (shouldSpeak) void playSpeech(final, id, true);
           return final;

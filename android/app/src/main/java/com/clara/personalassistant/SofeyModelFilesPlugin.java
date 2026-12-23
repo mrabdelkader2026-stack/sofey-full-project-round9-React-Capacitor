@@ -288,8 +288,9 @@ public class SofeyModelFilesPlugin extends Plugin {
      * whichever is larger, absorbs that.
      */
     private static boolean withinMargin(long have, long expected) {
-        long slack = Math.max(65536L, expected / 100L);
-        return Math.abs(have - expected) <= slack;
+        // The catalogue carries the exact byte count, so a finished file must match it.
+        // 64 KB of slack only absorbs a server that appends a header of its own.
+        return Math.abs(have - expected) <= 65536L;
     }
 
     @PluginMethod

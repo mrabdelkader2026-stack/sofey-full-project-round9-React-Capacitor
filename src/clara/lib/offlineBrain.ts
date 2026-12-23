@@ -331,7 +331,10 @@ function contextForDevice(): number {
 /** Loads a GGUF from an absolute path with the native engine. */
 async function loadNativeFromPath(path: string, onProgress?: (fraction: number) => void) {
   const { initLlama } = await import('llama-cpp-pro');
-  const autoThreads = Math.min(6, Math.max(4, (typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4) - 2));
+  // Four threads on an eight-core chip: llama.cpp spreads six threads across the little
+  // cores and loses more than it gains. Two on a small phone, never more than four.
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4;
+  const autoThreads = cores >= 8 ? 4 : Math.max(2, Math.min(4, cores - 2));
   const threadCount = cpuThreadsPref() || autoThreads;
   return initLlama({
     model: path,
@@ -685,6 +688,8 @@ export interface BrainOptions {
   turns?: number;
   /** Hard wall-clock limit for one reply, in ms. The text so far is kept. */
   deadlineMs?: number;
+  /** How the reply was produced: which engine, and how fast it wrote. */
+  onStats?: (stats: { engine: 'native' | 'web'; promptPerSecond?: number; predictedPerSecond?: number; predictedN?: number; promptN?: number; timedOut?: boolean }) => void;
   /**
    * Called with the text shown so far; returning true ends the reply there. Used to
    * stop a phone-sized model at a finished sentence instead of letting it run to its
@@ -746,18 +751,39 @@ export async function brainReply(
         }
       }
     };
-    const sampling = { n_predict: opts.maxTokens ?? 220, temperature: opts.temperature ?? 0.8, top_p: 0.9, top_k: 40 };
+    const sampling = {
+      n_predict: opts.maxTokens ?? 220,
+      temperature: opts.temperature ?? 0.8,
+      top_p: 0.9,
+      top_k: 40,
+      // Without this a confused model loops on the same fragment for the whole reply.
+      penalty_repeat: 1.1,
+      penalty_last_n: 64,
+    };
     let softStopped = false;
-    // A phone can be slow enough that a token budget alone is not a time limit:
-    // a short reply at two tokens a second still runs long. This stops the engine
-    // at the clock and keeps what it has already written.
+    let hitDeadline = false;
+    // A phone can be slow enough that a token budget alone is not a time limit, and
+    // asking the engine to stop is not enough on its own: on a slow phone the call
+    // never came back and the turn sat there past 80 seconds. So the deadline races
+    // the completion and wins, keeping whatever has been written so far.
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-    if (opts.deadlineMs && opts.deadlineMs > 0) {
-      deadlineTimer = setTimeout(() => {
-        softStopped = true;
-        void nativeLlamaContext?.stopCompletion?.().catch(() => undefined);
-      }, opts.deadlineMs);
-    }
+    const callWithDeadline = async (params: any): Promise<any> => {
+      const run = nativeLlamaContext.completion(params, onEvent);
+      run.catch(() => undefined);
+      if (!opts.deadlineMs || opts.deadlineMs <= 0) return run;
+      const raced = await Promise.race([
+        run,
+        new Promise<'deadline'>((resolve) => {
+          deadlineTimer = setTimeout(() => {
+            softStopped = true;
+            void nativeLlamaContext?.stopCompletion?.().catch(() => undefined);
+            resolve('deadline');
+          }, opts.deadlineMs);
+        }),
+      ]);
+      if (raced === 'deadline') { hitDeadline = true; return null; }
+      return raced;
+    };
     const withOwnPrompt = () => {
       const family = chatFamilyOf(loadedModelHint());
       return {
@@ -773,23 +799,52 @@ export async function brainReply(
       let result;
       if (engineCanFormatChat(nativeLlamaContext)) {
         try {
-          result = await nativeLlamaContext.completion({
+          result = await callWithDeadline({
             ...sampling,
             messages,
             jinja: true,
+            // Without this the template stops after the user's turn and the model is
+            // handed a document to continue instead of a question to answer, which is
+            // how a reply turns into mixed-language soup.
+            add_generation_prompt: true,
             enable_thinking: false,
             chat_template_kwargs: { enable_thinking: false },
-          }, onEvent);
+          });
         } catch (error) {
           const text = error instanceof Error ? error.message : String(error);
           if (!/chatTemplates|chat_template/i.test(text)) throw error;
           raw = '';
-          result = await nativeLlamaContext.completion(withOwnPrompt(), onEvent);
+          result = await callWithDeadline(withOwnPrompt());
         }
       } else {
-        result = await nativeLlamaContext.completion(withOwnPrompt(), onEvent);
+        result = await callWithDeadline(withOwnPrompt());
       }
-      return stripTurnMarkers(stripThinking(result?.content || result?.text || raw)).trim();
+      let text = String((result as any)?.content || (result as any)?.text || raw || '');
+      // A template the engine did not really apply shows up as our own turn markers in
+      // the reply. Rebuild the prompt for the family and try once more.
+      if (/<\|im_start\|>|<\|im_end\|>|<start_of_turn>|<\|start_header_id\|>/.test(text)) {
+        raw = '';
+        result = await callWithDeadline(withOwnPrompt());
+        text = String((result as any)?.content || (result as any)?.text || raw || '');
+      }
+      // Cut at a finished sentence rather than mid-word when the clock won.
+      if (hitDeadline) {
+        const cut = stripTurnMarkers(stripThinking(text)).trim();
+        const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '), cut.lastIndexOf('…'));
+        text = end > 30 ? cut.slice(0, end + 1) : cut;
+      }
+      const timings = (result as any)?.timings;
+      if (timings) {
+        opts.onStats?.({
+          engine: 'native',
+          promptPerSecond: Number(timings.prompt_per_second) || 0,
+          predictedPerSecond: Number(timings.predicted_per_second) || 0,
+          predictedN: Number(timings.predicted_n) || 0,
+          promptN: Number(timings.prompt_n) || 0,
+          timedOut: hitDeadline,
+        });
+      }
+      return stripTurnMarkers(stripThinking(text)).trim();
     } finally {
       if (deadlineTimer) clearTimeout(deadlineTimer);
       signal?.removeEventListener('abort', stopNative);
@@ -815,6 +870,7 @@ export async function brainReply(
       if (shown && opts.softStop?.(shown)) break;
     }
   }
+  opts.onStats?.({ engine: 'web' });
   return stripThinking(raw).trim();
 }
 
