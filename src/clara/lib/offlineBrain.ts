@@ -820,12 +820,20 @@ export async function brainReply(
         result = await callWithDeadline(withOwnPrompt());
       }
       let text = String((result as any)?.content || (result as any)?.text || raw || '');
-      // A template the engine did not really apply shows up as our own turn markers in
-      // the reply. Rebuild the prompt for the family and try once more.
-      if (/<\|im_start\|>|<\|im_end\|>|<start_of_turn>|<\|start_header_id\|>/.test(text)) {
+      // Two things send us to the app's own prompt: a template the engine did not really
+      // apply (our markers come back in the reply), and an empty reply - the engine's
+      // template ended the turn before the model said anything. The engine's template is
+      // tried first and stays in place; this is the second path, not a replacement.
+      const stripped = stripTurnMarkers(stripThinking(text)).trim();
+      const markerLeak = /<\|im_start\|>|<\|im_end\|>|<start_of_turn>|<\|start_header_id\|>/.test(text);
+      if (!stripped || markerLeak) {
         raw = '';
-        result = await callWithDeadline(withOwnPrompt());
-        text = String((result as any)?.content || (result as any)?.text || raw || '');
+        const retry = await callWithDeadline(withOwnPrompt());
+        const retryText = String((retry as any)?.content || (retry as any)?.text || raw || '');
+        if (stripTurnMarkers(stripThinking(retryText)).trim() || markerLeak) {
+          result = retry;
+          text = retryText;
+        }
       }
       // Cut at a finished sentence rather than mid-word when the clock won.
       if (hitDeadline) {

@@ -1410,8 +1410,12 @@ export default function App() {
           if (!final) {
             // The model finished without a word. That is its own state: say it
             // plainly instead of silently swapping in the scripted reply.
-            const emptyText = 'The on-device model finished without saying anything. Try rephrasing, or load a different model in the Her tab.';
-            setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: emptyText, actionSummaries: ['On-device AI - empty answer'] } : m)));
+            // Say what the engine did, not just that nothing came back: zero tokens means
+            // it closed the turn at once, more than zero means it wrote and we lost it.
+            const st = engineStats as { engine?: string; predictedN?: number } | null;
+            const detail = `engine ${st?.engine || 'unknown'}, ${st?.predictedN ?? 0} tokens`;
+            const emptyText = `The on-device model finished without saying anything (${detail}). Try rephrasing, or load a different model in the Her tab.`;
+            setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: emptyText, actionSummaries: [`On-device AI - empty answer (${detail})`] } : m)));
             setChatError('The on-device model returned an empty answer. It may have run out of context; try a shorter message or reload the model.');
             if (shouldSpeak) void playSpeech(emptyText, id, true);
             return emptyText;

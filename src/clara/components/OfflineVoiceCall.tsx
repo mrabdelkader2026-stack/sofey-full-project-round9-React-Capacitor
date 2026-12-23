@@ -383,7 +383,13 @@ export const OfflineVoiceCall: React.FC<{
         // Ask the phone whether it can recognise this language at all, instead of
         // starting the call and inferring it from three empty turns. Android 13+ only;
         // anywhere else this returns null and the in-call detection still applies.
-        const support = await checkRecognitionSupport(languageRef.current);
+        // The language check is an optimisation, never a gate: if the plugin does not
+        // answer, start the call anyway. Without this the screen could sit on
+        // "Connecting" for ever waiting for a reply that never came.
+        const support = await Promise.race([
+          checkRecognitionSupport(languageRef.current),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+        ]);
         if (cancelled) return;
         if (support) setLastRecognizerError(describeRecognitionSupport(support));
         if (support && support.supported === false) {
