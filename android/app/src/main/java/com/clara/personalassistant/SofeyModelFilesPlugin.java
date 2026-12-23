@@ -169,65 +169,97 @@ public class SofeyModelFilesPlugin extends Plugin {
         final File dir = modelDir();
         final File target = new File(dir, fileName);
         final File part = new File(dir, fileName + ".part");
+        final long expected = expectedBytes != null && expectedBytes > 0 ? expectedBytes : -1L;
         cancelDownload.set(false);
 
         downloadThread = new Thread(() -> {
-            boolean keepPartial = false;
+            // A partial file is kept across a dropped connection: on a slow line a
+            // 2.5 GB model never finishes if every drop starts again at zero. It is
+            // deleted only when the file itself is wrong - wrong size, wrong checksum,
+            // or not a GGUF - because that file must never reach the engine.
+            boolean keepPartial = true;
             try {
-                // Already downloaded and complete: nothing to do.
-                if (target.exists() && (expectedBytes == null || expectedBytes <= 0 || target.length() == expectedBytes)) {
+                if (target.exists() && (expected <= 0 || withinMargin(target.length(), expected))) {
                     JSObject existing = new JSObject();
                     existing.put("path", target.getAbsolutePath());
                     existing.put("size", target.length());
                     call.resolve(existing);
                     return;
                 }
-                if (expectedBytes != null && expectedBytes > 0) {
+                if (expected > 0) {
                     long free = dir.getUsableSpace();
-                    if (free < (long) (expectedBytes * 1.2)) {
-                        throw new IOException("Not enough free storage for this model: needs about " + (expectedBytes / 1048576) + " MB.");
+                    if (free < (long) (expected * 1.2)) {
+                        throw new IOException("Not enough free storage for this model: needs about " + (expected / 1048576) + " MB.");
                     }
                 }
-                long have = part.exists() ? part.length() : 0;
-                HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-                connection.setConnectTimeout(20000);
-                connection.setReadTimeout(30000);
-                connection.setInstanceFollowRedirects(true);
-                connection.setRequestProperty("User-Agent", "Sofey/1.0 (Android)");
-                if (have > 0) connection.setRequestProperty("Range", "bytes=" + have + "-");
-                int code = connection.getResponseCode();
-                boolean resumed = code == HttpURLConnection.HTTP_PARTIAL && have > 0;
-                if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
-                    throw new IOException("Download failed with HTTP " + code + ".");
-                }
-                if (!resumed) have = 0;
-                long total = expectedBytes != null && expectedBytes > 0 ? expectedBytes : connection.getContentLengthLong() + have;
-                long done = have;
-                try (InputStream input = connection.getInputStream();
-                     FileOutputStream output = new FileOutputStream(part, resumed)) {
-                    byte[] buffer = new byte[256 * 1024];
-                    int count;
-                    long lastEmit = 0;
-                    while ((count = input.read(buffer)) != -1) {
-                        if (cancelDownload.get()) { keepPartial = true; throw new IOException("cancelled"); }
-                        output.write(buffer, 0, count);
-                        done += count;
-                        long now = System.currentTimeMillis();
-                        if (now - lastEmit > 250) { lastEmit = now; emitProgress(done, total); }
+                IOException lastError = null;
+                boolean cancelled = false;
+                for (int attempt = 1; attempt <= 3 && !cancelled; attempt++) {
+                    long have = part.exists() ? part.length() : 0;
+                    if (expected > 0 && withinMargin(have, expected)) break;
+                    HttpURLConnection connection = null;
+                    try {
+                        connection = (HttpURLConnection) new URL(url).openConnection();
+                        connection.setConnectTimeout(20000);
+                        connection.setReadTimeout(30000);
+                        connection.setInstanceFollowRedirects(true);
+                        connection.setRequestProperty("User-Agent", "Sofey/1.0 (Android)");
+                        if (have > 0) connection.setRequestProperty("Range", "bytes=" + have + "-");
+                        int code = connection.getResponseCode();
+                        boolean resumed = code == HttpURLConnection.HTTP_PARTIAL && have > 0;
+                        if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                            throw new IOException("Download failed with HTTP " + code + ".");
+                        }
+                        if (!resumed) have = 0;
+                        long total = expected > 0 ? expected : connection.getContentLengthLong() + have;
+                        long done = have;
+                        try (InputStream input = connection.getInputStream();
+                             FileOutputStream output = new FileOutputStream(part, resumed)) {
+                            byte[] buffer = new byte[256 * 1024];
+                            int count;
+                            long lastEmit = 0;
+                            while ((count = input.read(buffer)) != -1) {
+                                if (cancelDownload.get()) { cancelled = true; throw new IOException("cancelled"); }
+                                output.write(buffer, 0, count);
+                                done += count;
+                                long now = System.currentTimeMillis();
+                                if (now - lastEmit > 250) { lastEmit = now; emitProgress(done, total); }
+                            }
+                            output.flush();
+                        }
+                        emitProgress(done, total);
+                        if (expected > 0 && !withinMargin(part.length(), expected)) {
+                            // Short read without an exception: worth another attempt from
+                            // where it stopped, not a fresh start.
+                            throw new IOException("Download stopped short: " + part.length() + " of " + expected + " bytes.");
+                        }
+                        lastError = null;
+                        break;
+                    } catch (IOException error) {
+                        lastError = error;
+                        if (cancelled) break;
+                        if (attempt < 3) {
+                            try { Thread.sleep(2000L * attempt); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); break; }
+                        }
+                    } finally {
+                        if (connection != null) connection.disconnect();
                     }
-                    output.flush();
-                } finally {
-                    connection.disconnect();
                 }
-                emitProgress(done, total);
-                if (expectedBytes != null && expectedBytes > 0 && part.length() != expectedBytes) {
-                    throw new IOException("Download incomplete: got " + part.length() + " of " + expectedBytes + " bytes.");
+                if (cancelled) throw new IOException("cancelled");
+                if (lastError != null) throw lastError;
+                if (expected > 0 && !withinMargin(part.length(), expected)) {
+                    keepPartial = false;
+                    throw new IOException("Download incomplete: got " + part.length() + " of " + expected + " bytes.");
                 }
-                if (!hasGgufHeader(part)) throw new IOException("The downloaded file is not a GGUF model.");
+                if (!hasGgufHeader(part)) {
+                    keepPartial = false;
+                    throw new IOException("The downloaded file is not a GGUF model.");
+                }
                 String actualSha = null;
                 if (expectedSha != null && !expectedSha.isEmpty()) {
                     actualSha = sha256Of(part);
                     if (!actualSha.equalsIgnoreCase(expectedSha)) {
+                        keepPartial = false;
                         throw new IOException("Checksum mismatch: the downloaded model is not the expected file.");
                     }
                 }
@@ -239,9 +271,6 @@ public class SofeyModelFilesPlugin extends Plugin {
                 if (actualSha != null) finished.put("sha256", actualSha);
                 call.resolve(finished);
             } catch (Throwable error) {
-                // A partial file is kept only when the user cancelled, so the next
-                // attempt resumes. Any other failure deletes it: a corrupt model
-                // must never be offered to the engine.
                 if (!keepPartial && part.exists()) part.delete();
                 call.reject("Could not download the model: " + error.getMessage(), "model_download_failed", error instanceof Exception ? (Exception) error : null);
             } finally {
@@ -249,6 +278,18 @@ public class SofeyModelFilesPlugin extends Plugin {
             }
         }, "sofey-model-download");
         downloadThread.start();
+    }
+
+    /**
+     * A model file counts as the right file when it is the expected size. The size
+     * used to be compared for exact equality against a figure derived from the display
+     * label ("2.5 GB"), which a real 2,489,758,112-byte file can never match - so a
+     * finished download was deleted as incomplete. A one percent margin, or 64 KB,
+     * whichever is larger, absorbs that.
+     */
+    private static boolean withinMargin(long have, long expected) {
+        long slack = Math.max(65536L, expected / 100L);
+        return Math.abs(have - expected) <= slack;
     }
 
     @PluginMethod

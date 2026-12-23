@@ -18,6 +18,8 @@ export interface BrainModel {
   note: string;
   /** GGUF architecture the file declares; used to refuse models the bundled engine cannot load. */
   arch?: string;
+  /** Exact size of the file, in bytes. Never derived from the label. */
+  bytes?: number;
   legacy?: boolean;
 }
 
@@ -33,6 +35,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     sizeLabel: '1.1 GB',
     url: 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf',
     note: 'The fastest tier that still holds a real conversation, with good Arabic. Pick it when you want the quickest answers.',
+    bytes: 1117320736,
     arch: 'qwen2',
   },
   {
@@ -41,6 +44,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     sizeLabel: '2.1 GB',
     url: 'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf',
     note: 'The default for a cold phone: natural chat, good Arabic, and still quick. Keep this one loaded unless the phone is on a cooler.',
+    bytes: 2104932768,
     arch: 'qwen2',
   },
   {
@@ -49,6 +53,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     sizeLabel: '2.5 GB',
     url: 'https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf',
     note: 'The richest writing and the best English of the three. Slower than Balanced; fine for long sessions on a 12 GB phone with a cooling fan, which is what the GT 50 Pro has.',
+    bytes: 2489758112,
     arch: 'gemma3',
   },
   // Older models: still usable if you already downloaded them.
@@ -58,6 +63,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     sizeLabel: '491 MB',
     url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
     note: 'Previous smallest tier.',
+    bytes: 491400032,
     arch: 'qwen2',
     legacy: true,
   },
@@ -67,6 +73,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     sizeLabel: '768 MB',
     url: 'https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf',
     note: 'Previous balanced model.',
+    bytes: 806058496,
     arch: 'gemma3',
     legacy: true,
   },
@@ -76,6 +83,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     sizeLabel: '808 MB',
     url: 'https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf',
     note: 'Previous balanced model.',
+    bytes: 807694464,
     arch: 'llama',
     legacy: true,
   },
@@ -370,11 +378,9 @@ async function downloadCatalogModelNative(model: BrainModel, onProgress?: (fract
     // Already on disk: no network at all.
     return known;
   }
-  const bytes = (() => {
-    const value = parseFloat(model.sizeLabel);
-    if (!Number.isFinite(value)) return undefined;
-    return Math.round(value * (model.sizeLabel.includes('GB') ? 1073741824 : 1048576));
-  })();
+  // The exact file size, from the catalogue. A figure derived from the label is a
+  // rounded number and used to make a finished download look incomplete.
+  const bytes = model.bytes;
   // The plugin reports bytes as it goes. Without this listener the card sits at
   // 0% for the whole file, which reads as a stalled download.
   let lastProgressAt = Date.now();
@@ -389,7 +395,7 @@ async function downloadCatalogModelNative(model: BrainModel, onProgress?: (fract
   const stalled = new Promise<never>((_, reject) => {
     watchdog = setInterval(() => {
       if (Date.now() - lastProgressAt > DOWNLOAD_STALL_MS) {
-        reject(new Error('The download stopped responding. Your partial file is kept: tap Use again to resume it, or check the connection.'));
+        reject(new Error('The download stopped responding. The part already downloaded is kept: tap Use again to carry on from there, or check the connection.'));
       }
     }, 5000);
   });

@@ -67,6 +67,11 @@ export async function deleteNativeModelFile(path: string): Promise<void> {
  * with a Range request, so a dropped connection costs only the bytes lost.
  * Resolves with the final path only when the size and the GGUF header check out.
  */
+/** Stops a running model download. The part already fetched is kept for a resume. */
+export async function stopNativeDownload(): Promise<void> {
+  try { await NativeFiles.stopDownload(); } catch { /* nothing to stop */ }
+}
+
 export async function downloadNativeModel(options: {
   url: string;
   fileName: string;

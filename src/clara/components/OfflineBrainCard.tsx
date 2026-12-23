@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { Cpu, Download, Loader2, Trash2, CheckCircle2 } from 'lucide-react';
 import { assessImportedModel, BRAIN_MODELS, brainArchSupported, brainModelId, brainReady, downloadedModels, importedBrainModels, importNativeBrainFile, loadBrain, loadBrainFile, loadImportedBrain, onBrainChange, recommendedTier, removeBrainModel, removeImportedBrain, unloadBrain } from '../lib/offlineBrain';
-import { nativeModelFilesAvailable } from '../lib/nativeModelFiles';
+import { nativeModelFilesAvailable, stopNativeDownload } from '../lib/nativeModelFiles';
 import { hasInternet } from '../lib/connectivity';
 
 const card = 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 min-w-0';
@@ -150,9 +150,16 @@ export const OfflineBrainCard: React.FC<{ personaName: string; online: boolean }
                   {!isLoaded && unsupported && (
                     <span className="min-h-[34px] px-3 rounded-full border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 text-xs inline-flex items-center">Not supported yet</span>
                   )}
-                  {!isLoaded && !unsupported && (
+                  {!isLoaded && !unsupported && busy === m.id && (
+                    // Stop is what keeps the downloaded part: without it a dropped
+                    // connection was the only way out and it started again from zero.
+                    <button type="button" onClick={() => void stopNativeDownload()} className="min-h-[34px] px-3 rounded-full border border-amber-500 text-amber-700 dark:text-amber-300 text-xs inline-flex items-center gap-1">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Stop
+                    </button>
+                  )}
+                  {!isLoaded && !unsupported && busy !== m.id && (
                     <button type="button" disabled={!!busy || (!isHave && !hasInternet())} onClick={() => get(m.id)} className="min-h-[34px] px-3 rounded-full bg-amber-500 disabled:opacity-50 text-white text-xs inline-flex items-center gap-1">
-                      {busy === m.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : isHave ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                      {isHave ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
                       {isHave ? 'Use' : 'Download'}
                     </button>
                   )}
