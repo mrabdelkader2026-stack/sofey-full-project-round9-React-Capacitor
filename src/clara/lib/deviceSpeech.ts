@@ -133,7 +133,9 @@ export async function speakOnDevice(rawText: string, opts: { rate?: number; pitc
   // One Sofey voice: Arabic or English, picked by the language of the text (or the language asked for).
   const lang2: 'ar' | 'en' =
     opts.language && /^(ar|en)/i.test(opts.language) ? (opts.language.slice(0, 2).toLowerCase() as 'ar' | 'en') : detectSpeechLang(text);
-  const speechLang = opts.language && opts.language.toLowerCase().startsWith(lang2) ? opts.language : lang2 === 'ar' ? 'ar-SA' : 'en-US';
+  // Egyptian Arabic, not the Saudi voice: he speaks Egyptian, and ar-SA pronounces it
+  // wrong in a way he hears immediately.
+  const speechLang = opts.language && opts.language.toLowerCase().startsWith(lang2) ? opts.language : lang2 === 'ar' ? 'ar-EG' : 'en-US';
   const rate = opts.rate ?? prefs.rate;
   const pitch = opts.pitch ?? prefs.pitch;
   if (Capacitor.isNativePlatform()) {

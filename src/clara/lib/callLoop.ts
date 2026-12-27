@@ -279,7 +279,9 @@ export interface CallLoopHandle {
 /** How long the next listen waits for the platform's TTS stop to settle. */
 const SPEECH_STOP_CEILING_MS = 400;
 /** A short quiet gap after the stop, so the speaker is silent when the mic opens. */
-const SPEECH_SETTLE_MS = 150;
+// Her voice has to be gone from the room before the mic opens, not just from the
+// engine: the speaker tail outlives the TTS promise by a few hundred milliseconds.
+const SPEECH_SETTLE_MS = 400;
 /** How long to wait for the barge probe's recogniser to close. */
 const BARGE_STOP_CEILING_MS = 500;
 
@@ -289,7 +291,7 @@ const DEFAULTS = {
   thinkRetryLimit: 1,
   retryBaseDelay: 350,
   speakCeilingMs: 60000,
-  bargeIn: true,
+  bargeIn: false,
   thinkFallback: 'Sorry, I did not catch that. Say it again for me.',
 };
 
@@ -310,6 +312,8 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
    * voice leaving the speaker.
    */
   let speechStop: Promise<void> | null = null;
+  /** A normal reply just finished: the next turn must wait before opening the mic. */
+  let settlePending = false;
   const listeners = new Set<(p: CallPhase) => void>();
 
   const setPhase = (next: CallPhase, detail?: string) => {
@@ -399,10 +403,13 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
       // Wait for her voice to be actually gone before the mic opens: after a tap or
       // a barge-in the platform's stop() is still in flight for a moment, and the
       // recogniser hears her instead of him if we start too early.
-      if (speechStop) {
+      if (speechStop || settlePending) {
         const pendingStop = speechStop;
         speechStop = null;
-        await Promise.race([pendingStop, sleep(SPEECH_STOP_CEILING_MS)]).catch(() => undefined);
+        if (pendingStop) await Promise.race([pendingStop, sleep(SPEECH_STOP_CEILING_MS)]).catch(() => undefined);
+        settlePending = false;
+        // Exactly one settle, whether the turn ended with a tap, a barge-in or her
+        // simply finishing: the speaker tail is still in the room either way.
         await sleep(SPEECH_SETTLE_MS);
       }
 
@@ -704,6 +711,9 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
       return 'interrupted';
     }
 
+    // A normal reply just ended: the next listening turn must let the speaker tail
+    // die before the mic opens.
+    settlePending = true;
     send({ type: 'speak-finished' });
     return outcome;
   };
@@ -723,7 +733,10 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
         break;
       }
     }
-    if (!stopped) send({ type: 'speak-finished' });
+    if (!stopped) {
+      settlePending = true;
+      send({ type: 'speak-finished' });
+    }
   };
 
   const run = async () => {

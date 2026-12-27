@@ -31,6 +31,13 @@ const MIC_RELEASE_MS = 400;
  * Three waits, growing, before we report anything to him.
  */
 const MIC_RETRY_STEPS_MS = [MIC_RELEASE_MS, 900, 1600];
+/**
+ * Wait before trying the next locale tag. The plugin's error callback calls the
+ * shared stopListening(), so a second start issued in the same tick re-enters the
+ * recogniser before the first session has let go - the classic "it started and
+ * heard nothing". 400 ms is enough for the session to close and costs one turn.
+ */
+export const LOCALE_COOLDOWN_MS = 400;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -101,6 +108,15 @@ function looksLikePermissionProblem(message: string): boolean {
   return /permission|insufficient|not-allowed|notallowed|denied/i.test(message);
 }
 
+/** One line per failed turn, on the console, so logcat carries the phone's words. */
+export function logListenFailure(tag: string, message: string): void {
+  try {
+    console.warn(`[Sofey listen] ${tag}: ${message}`);
+  } catch {
+    /* console is not always there */
+  }
+}
+
 export async function listenOnce(lang = navigator.language || 'en-US'): Promise<string> {
   if (Capacitor.isNativePlatform()) {
     const perm = await SpeechRecognition.requestPermissions();
@@ -120,6 +136,8 @@ export async function listenOnce(lang = navigator.language || 'en-US'): Promise<
     let lastError: unknown = null;
     for (let i = 0; i < chain.length; i += 1) {
       const tag = chain[i] as string;
+      // Not before the first tag: only a retry has to wait for the last session.
+      if (i > 0) await sleep(LOCALE_COOLDOWN_MS);
       let message = '';
       let heard: string | null = null;
       // A refusal that means "the microphone is not free yet" is retried here, with
@@ -159,6 +177,10 @@ export async function listenOnce(lang = navigator.language || 'en-US'): Promise<
       if (/recognition service|service unavailable|not available/i.test(failedMessage)) {
         throw new Error('The phone speech-recognition service is unavailable. Enable Google Speech Services or install the language pack for this language.');
       }
+      // Say what the phone said, in logcat, for the next run: this is the line that
+      // tells us whether the turn failed as "no match", "client side error" or a
+      // missing language pack.
+      logListenFailure(tag, failedMessage || message || 'no reason given');
       // Only a locale-shaped failure is worth another attempt with another tag;
       // anything else (audio, network) is reported as it is.
       if (!looksLikeLocaleProblem(failedMessage) || i === chain.length - 1) {

@@ -503,12 +503,31 @@ describe('barge-in with a partial-results probe', () => {
     loop.stop();
   });
 
-  it('is on by default: the loop asks for a probe without being told', async () => {
+  it('is off by default: the loop opens no second recogniser unless told to', async () => {
+    // The plugin keeps one recogniser for the whole app, and a second session stopped the
+    // one that had just opened, so barge-in is off unless a caller asks for it.
     const h = harness();
     let asked = 0;
     (h.deps as unknown as { queue: string[] }).queue.push('hello');
     const loop = runCallLoop({
       ...h.deps,
+      bargeProbe: () => {
+        asked += 1;
+        return { stop: () => {}, done: Promise.resolve(''), available: true };
+      },
+    });
+    await settle(20);
+    expect(asked).toBe(0);
+    loop.stop();
+  });
+
+  it('opens a probe when the caller turns barge-in on', async () => {
+    const h = harness();
+    let asked = 0;
+    (h.deps as unknown as { queue: string[] }).queue.push('hello');
+    const loop = runCallLoop({
+      ...h.deps,
+      bargeIn: true,
       bargeProbe: () => {
         asked += 1;
         return { stop: () => {}, done: Promise.resolve(''), available: true };
@@ -551,6 +570,58 @@ describe('barge-in with a partial-results probe', () => {
     await settle(60);
     expect(logs.some((l) => /did not settle/.test(l))).toBe(true);
     expect(loop.phase()).toBe('listening');
+    loop.stop();
+  });
+});
+
+describe('the settle before the mic opens', () => {
+  it('waits 400 ms after a normal reply, not only after a tap', async () => {
+    const sleeps: number[] = [];
+    const h = harness({
+      sleep: async (ms: number) => {
+        sleeps.push(ms);
+      },
+    });
+    (h.deps as unknown as { queue: string[] }).queue.push('hello', 'second');
+    const loop = runCallLoop(h.deps);
+    await settle();
+    // One reply was spoken, so exactly one 400 ms settle belongs before the next turn.
+    expect(sleeps).toContain(400);
+    expect(h.log.filter((l) => l === 'speak:reply to hello').length).toBe(1);
+    loop.stop();
+  });
+
+  it('does not stack a second settle on top of a stop', async () => {
+    const sleeps: number[] = [];
+    const h = harness({
+      sleep: async (ms: number) => {
+        sleeps.push(ms);
+      },
+    });
+    (h.deps as unknown as { queue: string[] }).queue.push('hello');
+    const loop = runCallLoop(h.deps);
+    await settle();
+    // However many turns ran, no single turn may sleep 400 twice in a row.
+    let doubled = false;
+    for (let i = 1; i < sleeps.length; i += 1) if (sleeps[i] === 400 && sleeps[i - 1] === 400) doubled = true;
+    expect(doubled).toBe(false);
+    loop.stop();
+  });
+});
+
+describe('barge-in default', () => {
+  it('is off unless a caller asks for it, so no probe ever starts', async () => {
+    const probes: string[] = [];
+    const h = harness({
+      bargeProbe: () => {
+        probes.push('started');
+        return { stop: async () => {}, available: true } as never;
+      },
+    });
+    (h.deps as unknown as { queue: string[] }).queue.push('hello');
+    const loop = runCallLoop(h.deps);
+    await settle();
+    expect(probes).toEqual([]);
     loop.stop();
   });
 });

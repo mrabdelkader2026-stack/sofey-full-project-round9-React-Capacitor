@@ -316,6 +316,8 @@ describe('OfflineVoiceCall barge-in and call persistence', () => {
     mount();
     await flush();
     await tts.finish();
+    // The loop settles for 400 ms after she finishes before it opens the microphone.
+    await waitFor(() => expect(rec.waiting()).toBe(1));
     await rec.say('tell me a story');
     await waitFor(() => expect(tts.playing()).toBe(1));
     expect(probe).not.toHaveBeenCalled(); // no second session while she speaks
@@ -367,6 +369,7 @@ describe('OfflineVoiceCall barge-in and call persistence', () => {
     mount();
     await flush();
     await tts.finish();
+    await waitFor(() => expect(rec.waiting()).toBe(1));
     await rec.say('remember this');
     await waitFor(() => expect(tts.playing()).toBe(1));
     // The write is throttled to at most one every 300 ms, so give the trailing write its moment.
@@ -392,6 +395,7 @@ describe('OfflineVoiceCall barge-in and call persistence', () => {
     mount();
     await flush();
     await tts.finish();
+    await waitFor(() => expect(rec.waiting()).toBe(1));
     await rec.say('hello');
     await waitFor(() => expect(tts.playing()).toBe(1));
     await act(async () => {
