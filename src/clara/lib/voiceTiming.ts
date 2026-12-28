@@ -38,7 +38,7 @@ const MAX_ROWS = 40;
 export interface TurnTiming {
   /** Wall clock when the turn finished, for ordering in the file. */
   at: number;
-  kind: 'barge' | 'first-audio';
+  kind: 'barge' | 'first-audio' | 'first-token';
   /** barge: first speech callback. first-audio: the tap. */
   fromMs: number;
   /** barge: audio actually stopped. first-audio: TTS dispatched. */
@@ -132,6 +132,73 @@ export function recordFirstAudio(tapMs: number, dispatchedMs: number, note?: str
   return push(row);
 }
 
+/** Tap (or call open) -> the model produced its first token. */
+export function recordFirstToken(tapMs: number, firstTokenMs: number, note?: string): TurnTiming | null {
+  const row: TurnTiming = {
+    at: Date.now(),
+    kind: 'first-token',
+    fromMs: tapMs,
+    toMs: firstTokenMs,
+    latencyMs: Math.round(firstTokenMs - tapMs),
+  };
+  if (note) row.note = note;
+  return push(row);
+}
+
+/* ------------------------------------------------------------------ *
+ * Throughput: how fast the model actually generates, in tokens/second.
+ * Kept apart from the latency rows because it is a rate, not a delay.
+ * ------------------------------------------------------------------ */
+
+const RATE_KEY = 'sofey_voice_rate_v1';
+
+export interface RateRow {
+  at: number;
+  tokens: number;
+  ms: number;
+  perSecond: number;
+}
+
+function readRates(): RateRow[] {
+  try {
+    const raw = store()?.getItem(RATE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as RateRow[]) : [];
+    return Array.isArray(parsed) ? parsed.filter((r) => r && Number.isFinite(r.perSecond)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Records one turn's generation speed. Ignored unless timings are on. */
+export function recordThroughput(tokens: number, ms: number, note?: string): RateRow | null {
+  if (!timingEnabled() || !Number.isFinite(tokens) || !Number.isFinite(ms) || ms <= 0 || tokens <= 0) return null;
+  const row: RateRow = { at: Date.now(), tokens, ms: Math.round(ms), perSecond: Math.round((tokens / ms) * 1000 * 10) / 10 };
+  try {
+    const rows = readRates();
+    rows.push(row);
+    store()?.setItem(RATE_KEY, JSON.stringify(rows.slice(-MAX_ROWS)));
+  } catch {
+    // storage full: the turn is simply not recorded
+  }
+  return row;
+}
+
+/** Last and best generation speed, in tokens per second. */
+export function throughputSummary(): { count: number; last: number | null; best: number | null } {
+  const rows = readRates();
+  if (!rows.length) return { count: 0, last: null, best: null };
+  const values = rows.map((r) => r.perSecond);
+  return { count: values.length, last: values[values.length - 1]!, best: Math.max(...values) };
+}
+
+export function clearThroughput(): void {
+  try {
+    store()?.removeItem(RATE_KEY);
+  } catch {
+    // nothing stored
+  }
+}
+
 export function timingLog(): TurnTiming[] {
   return readLog();
 }
@@ -172,7 +239,11 @@ export function describeTiming(): string {
   const { barge, firstAudio } = timingSummary();
   const part = (label: string, s: TimingSummary) =>
     s.count === 0 ? `${label}: no turns yet` : `${label}: last ${s.last} ms (${s.count} turn${s.count === 1 ? '' : 's'})`;
-  return `${part('Barge-in', barge)} · ${part('First audio', firstAudio)}`;
+  const firstToken = summarise('first-token');
+  const rate = throughputSummary();
+  const tokenPart = firstToken.count === 0 ? 'First token: no turns yet' : `First token: last ${firstToken.last} ms (${firstToken.count} turn${firstToken.count === 1 ? '' : 's'})`;
+  const ratePart = rate.count === 0 ? 'Speed: not measured yet' : `Speed: last ${rate.last} tok/s, best ${rate.best}`;
+  return `${part('Barge-in', barge)} · ${part('First audio', firstAudio)} · ${tokenPart} · ${ratePart}`;
 }
 
 function platformLine(): string {
@@ -205,6 +276,13 @@ export function formatTimingReport(rows = readLog()): string {
     '',
     line('Barge-in', barge, BARGE_PASS_MS),
     line('First audio', first, FIRST_AUDIO_PASS_MS),
+    line('First token', summarise('first-token', rows), 500),
+    (() => {
+      const rate = throughputSummary();
+      return rate.count
+        ? `Generation speed: ${rate.count} turn${rate.count === 1 ? '' : 's'}, last ${rate.last} tok/s, best ${rate.best} tok/s`
+        : 'Generation speed: not measured yet';
+    })(),
     '',
     'turn | kind | ms | at',
   ];
@@ -239,3 +317,4 @@ export async function saveTimingReport(): Promise<{ path: string | null; text: s
     return { path: null, text };
   }
 }
+

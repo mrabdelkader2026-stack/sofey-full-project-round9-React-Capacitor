@@ -201,6 +201,59 @@ export async function condenseMemory(
 }
 
 /** Pulls the account copy (other devices) and keeps whichever is newer. */
+/* ------------------------------------------------------------------ *
+ * Per-turn retrieval (P6.x)
+ *
+ * The old prompt carried up to 40 facts plus 10 moments plus the summary, and
+ * was allowed to reach 4,000 characters on every turn. On a phone that is pure
+ * prefill cost before the first token exists. This keeps the summary and picks
+ * the few facts that bear on what he just said.
+ * ------------------------------------------------------------------ */
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'you', 'your', 'are', 'was', 'for', 'with', 'that', 'this', 'have', 'has', 'but',
+  'not', 'what', 'how', 'why', 'who', 'when', 'can', 'could', 'would', 'should', 'about', 'from',
+  'they', 'them', 'his', 'her', 'she', 'him', 'its', 'were', 'been', 'being', 'just',
+  'في', 'من', 'على', 'عن', 'إلى', 'الى', 'هو', 'هي', 'انا', 'أنا', 'انتي', 'إنتي', 'مش', 'و',
+  'يا', 'ده', 'دي', 'اللي', 'ايه', 'إيه', 'ليه', 'كان', 'كانت', 'يكون',
+]);
+
+function keywords(text: string): string[] {
+  return (text || '')
+    .toLocaleLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 2 && !STOP_WORDS.has(w));
+}
+
+/** Facts most relevant to this turn: keyword matches first, then the newest. */
+export function retrieveFacts(memory: ConversationMemory, query: string, limit = 4): string[] {
+  if (!memory.enabled) return [];
+  const facts = memory.facts || [];
+  if (!facts.length) return [];
+  const words = keywords(query);
+  const scored = facts.map((fact, index) => {
+    const lower = fact.toLocaleLowerCase();
+    let score = 0;
+    for (const word of words) if (lower.includes(word)) score += 2;
+    score += Math.max(0, 1 - index / Math.max(1, facts.length));
+    return { fact, score, index };
+  });
+  scored.sort((a, b) => (b.score === a.score ? a.index - b.index : b.score - a.score));
+  return scored.slice(0, limit).map((s) => s.fact);
+}
+
+/** The per-turn memory block: summary, a few relevant facts, the newest moments. */
+export function memoryPromptForTurn(memory: ConversationMemory, query: string, limit = 4): string {
+  if (!memory.enabled) return '';
+  const parts: string[] = [];
+  if (memory.summary) parts.push(`Relationship so far: ${memory.summary}`);
+  const facts = retrieveFacts(memory, query, limit);
+  if (facts.length) parts.push(`Relevant facts: ${facts.join('; ')}`);
+  const moments = (memory.moments || []).slice(-2);
+  if (moments.length) parts.push(`Recent moments: ${moments.map((m) => `${m.date}: ${m.text}`).join('; ')}`);
+  return parts.join('\n').slice(0, 1200);
+}
+
 export async function pullServerMemory(local: ConversationMemory): Promise<ConversationMemory> {
   const res = await authFetch('/api/memory');
   if (!res.ok) return local;

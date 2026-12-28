@@ -104,6 +104,12 @@ const RETRYABLE = [
   'aborted',
   'cancelled',
   'canceled',
+  // The Android plugin reports its own errors as English prose. These two are the
+  // "nothing usable was heard" cases: "No speech input" (ERROR_SPEECH_TIMEOUT) and
+  // "Didn't understand, please try again." (its catch-all for the error codes it
+  // does not name, 10-13). Without them a quiet turn ended the call with a banner.
+  "didn't understand",
+  'no speech input',
 ];
 
 const FATAL = [
@@ -140,6 +146,11 @@ function errorText(err: unknown): string {
 export function isRetryableListenError(err: unknown): boolean {
   const s = errorText(err).toLowerCase();
   if (!s) return true; // unknown-but-empty failure: safe to retry once more
+  // A recogniser refused because another session still holds the microphone reads
+  // exactly like a permission error ("Insufficient permissions"). listenOnce tags
+  // that case, and Android itself says it in those words: retry, never end the call.
+  if (s.includes('mic-busy') || s.includes('insufficient permissions')) return true;
+  if (s.includes('mic-denied')) return false;
   // Fatal wins over retryable if both match (e.g. "permission denied, aborted").
   if (FATAL.some((k) => s.includes(k))) return false;
   if (RETRYABLE.some((k) => s.includes(k))) return true;
@@ -149,7 +160,13 @@ export function isRetryableListenError(err: unknown): boolean {
 /** Silence is normal. This is the "nobody said anything" case. */
 export function isSilence(err: unknown): boolean {
   const s = errorText(err).toLowerCase().replace(/[\s_-]+/g, ' ');
-  return s.includes('no match') || s.includes('timeout') || s.includes('nothing heard');
+  return (
+    s.includes('no match') ||
+    s.includes('timeout') ||
+    s.includes('nothing heard') ||
+    s.includes('no speech input') ||
+    s.includes("didn't understand")
+  );
 }
 
 /* ------------------------------------------------------------------ *
@@ -164,11 +181,21 @@ export interface CallLoopDeps {
   /** Existing stopListening(). */
   stopListening: () => void;
   /** Existing onAsk(): text -> reply. On-device: offlineReply() / GGUF brainReply(). */
-  ask: (text: string) => Promise<string>;
+  ask: (text: string, opts?: { onFirstSpoken?: () => void }) => Promise<string>;
+  /**
+   * How many characters of the current reply the caller already spoke while the
+   * model was still generating (sentence streaming). The loop speaks only the
+   * remainder, so nothing is said twice.
+   */
+  spokenSoFar?: () => number;
   /** Existing speakOnDevice(chunk). Resolves when that chunk finished playing. */
   speak: (chunk: string) => Promise<void>;
-  /** Existing stopDeviceSpeech(). Bumps the speaking token so the await returns. */
-  stopSpeaking: (reason?: 'barge' | 'tap' | 'stop') => void;
+  /**
+   * Existing stopDeviceSpeech(). Bumps the speaking token so the await returns.
+   * Return the platform's stop promise when there is one: the loop waits for the
+   * speaker to actually go quiet before it opens the microphone.
+   */
+  stopSpeaking: (reason?: 'barge' | 'tap' | 'stop') => void | Promise<void>;
   /** Existing splitForTts(). */
   split: (text: string, max: number) => string[];
   /** Mute is re-read every cycle, so muting mid-call does not deaden the loop. */
@@ -232,6 +259,13 @@ export interface CallLoopHandle {
   subscribe: (fn: (phase: CallPhase) => void) => () => void;
 }
 
+/** How long the next listen waits for the platform's TTS stop to settle. */
+const SPEECH_STOP_CEILING_MS = 400;
+/** A short quiet gap after the stop, so the speaker is silent when the mic opens. */
+const SPEECH_SETTLE_MS = 150;
+/** How long to wait for the barge probe's recogniser to close. */
+const BARGE_STOP_CEILING_MS = 500;
+
 const DEFAULTS = {
   maxChunk: 220,
   listenRetryLimit: 3,
@@ -253,6 +287,12 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
   let interruptAt = 0;
   /** Transcript captured by voice barge-in — consumed by the next listen step. */
   let carriedText: string | null = null;
+  /**
+   * The platform's "she has stopped talking" promise. The next listening turn
+   * waits for it (capped), so the recogniser is never opened on top of her own
+   * voice leaving the speaker.
+   */
+  let speechStop: Promise<void> | null = null;
   const listeners = new Set<(p: CallPhase) => void>();
 
   const setPhase = (next: CallPhase, detail?: string) => {
@@ -313,7 +353,8 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
       /* not listening */
     }
     try {
-      deps.stopSpeaking('tap'); // bumps the token, so the pending speak() await returns
+      // bumps the token, so the pending speak() await returns
+      speechStop = Promise.resolve(deps.stopSpeaking('tap')).catch(() => undefined);
     } catch {
       /* not speaking */
     }
@@ -337,6 +378,16 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
         if (text.trim()) return { kind: 'text', text: text.trim() };
       }
 
+      // Wait for her voice to be actually gone before the mic opens: after a tap or
+      // a barge-in the platform's stop() is still in flight for a moment, and the
+      // recogniser hears her instead of him if we start too early.
+      if (speechStop) {
+        const pendingStop = speechStop;
+        speechStop = null;
+        await Promise.race([pendingStop, sleep(SPEECH_STOP_CEILING_MS)]).catch(() => undefined);
+        await sleep(SPEECH_SETTLE_MS);
+      }
+
       send({ type: 'listening-started' });
 
       let transcript = '';
@@ -347,19 +398,20 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
       } catch (err) {
         if (stopped) return { kind: 'stop' };
 
-        const retryable = isRetryableListenError(err);
-        if (!retryable) {
-          send({ type: 'listen-failed', retryable: false }, errorText(err));
-          return { kind: 'stop' };
-        }
-
-        // Nothing was said: normal, keep the loop alive, nudge after 3.
+        // Nothing was said: normal, keep the loop alive, nudge after 3. Checked
+        // before the fatal list, because "nothing heard" must never end a call.
         if (isSilence(err)) {
           consecutiveSilence += 1;
           deps.onSilence?.(consecutiveSilence);
           send({ type: 'silence' });
           attempt = 0;
           continue;
+        }
+
+        const retryable = isRetryableListenError(err);
+        if (!retryable) {
+          send({ type: 'listen-failed', retryable: false }, errorText(err));
+          return { kind: 'stop' };
         }
 
         attempt += 1;
@@ -396,7 +448,11 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
     let attempt = 0;
     for (;;) {
       try {
-        const reply = await deps.ask(text);
+        const reply = await deps.ask(text, {
+          // The first streamed sentence flips the machine to `speaking` honestly,
+          // instead of showing `thinking` while audio is already playing.
+          onFirstSpoken: () => { if (!stopped && !interrupted) send({ type: 'speak-started' }); },
+        });
         if (stopped) return { kind: 'stop' };
         const clean = (reply ?? '').trim();
         if (!clean) throw new Error('empty reply');
@@ -473,7 +529,7 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
    * listen while TTS plays, the probe reports unavailable and tap-to-interrupt
    * is unaffected: the loop never waits on it and never hangs.
    */
-  const speakTurn = async (reply: string): Promise<'done' | 'interrupted' | 'stop'> => {
+  const speakTurn = async (reply: string, spokenChars = 0): Promise<'done' | 'interrupted' | 'stop'> => {
     if (stopped) return 'stop';
 
     if (deps.isMuted()) {
@@ -483,7 +539,9 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
       return 'done';
     }
 
-    const parts = deps.split(reply, cfg.maxChunk).filter((p) => p.trim().length > 0);
+    // Skip whatever was already spoken during generation (sentence streaming).
+    const remaining = spokenChars > 0 ? reply.slice(Math.min(spokenChars, reply.length)).replace(/^\s+/, '') : reply;
+    const parts = deps.split(remaining, cfg.maxChunk).filter((p) => p.trim().length > 0);
     if (parts.length === 0) {
       send({ type: 'speak-finished' });
       return 'done';
@@ -492,7 +550,7 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
     interrupted = false;
 
     /** Stops the barge listener. Set before any audio starts, always cleared after. */
-    let bargeStop: (() => void) | null = null;
+    let bargeStop: (() => Promise<void> | void) | null = null;
 
     /** Shared by both probe paths: she is being talked over, keep the words. */
     const bargeNow = (heard: string) => {
@@ -501,7 +559,7 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
       interrupted = true;
       interruptAt = Date.now();
       try {
-        deps.stopSpeaking('barge');
+        speechStop = Promise.resolve(deps.stopSpeaking('barge')).catch(() => undefined);
       } catch {
         /* nothing playing */
       }
@@ -589,7 +647,15 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
       }
     }
 
-    if (bargeStop) bargeStop();
+    if (bargeStop) {
+      // Await the probe's stop: two live recogniser sessions on one phone is how a
+      // start fails with "busy" or "insufficient permissions".
+      try {
+        await Promise.race([Promise.resolve(bargeStop()), sleep(BARGE_STOP_CEILING_MS)]);
+      } catch {
+        /* already gone */
+      }
+    }
 
     if (stopped) return 'stop';
     if (interrupted) {
@@ -640,7 +706,7 @@ export function runCallLoop(deps: CallLoopDeps): CallLoopHandle {
         continue;
       }
 
-      const spoke = await speakTurn(thought.text);
+      const spoke = await speakTurn(thought.text, deps.spokenSoFar?.() ?? 0);
       if (spoke === 'stop') break;
       // 'done' and 'interrupted' both loop back to listening.
     }

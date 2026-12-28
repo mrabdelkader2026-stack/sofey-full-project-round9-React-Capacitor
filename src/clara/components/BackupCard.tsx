@@ -36,7 +36,7 @@ export const BackupCard: React.FC = () => {
       const backup = parseBackup(await file.text());
       const when = backup.createdAt ? new Date(backup.createdAt).toLocaleString() : 'unknown date';
       const ok = window.confirm(
-        `Restore this backup (${Object.keys(backup.items).length} items, saved ${when})?\n\nIt replaces the matching chats, memory and settings on this phone. ${backup.includesProviderKeys ? 'This file contains provider keys. Restoring it will replace the saved online providers and their keys.' : 'Provider keys are not touched.'} Sign-in tokens and downloaded models are not touched. The app restarts after restoring.`,
+        `Restore this backup (${Object.keys(backup.settings).length} settings, ${Object.keys(backup.history).length} history entries, saved ${when})?\n\nIt replaces the matching chats, memory and settings on this phone. ${backup.includesProviderKeys ? 'This file contains provider keys. Restoring it will replace the saved online providers and their keys.' : 'Provider keys are not touched.'} Sign-in tokens and downloaded models are not touched. The app restarts after restoring.`,
       );
       if (!ok) return;
       applyBackup(backup);
@@ -62,7 +62,7 @@ export const BackupCard: React.FC = () => {
       </div>
       <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => void onPick(e)} />
       <p className="text-xs text-slate-500 dark:text-slate-400">
-        Backups include chats, memory and settings. They never include sign-in tokens, web search keys, downloaded models, or custom avatar media.
+        One file, two sections: your settings, and Sofey's history (chats, memory, notes, tasks). Export data in the AI settings writes the same file, so either one restores. They never include sign-in tokens, web search keys, downloaded models, or custom avatar media.
       </p>
       <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
         <input type="checkbox" checked={includeProviderKeys} disabled={busy} onChange={(e) => setIncludeProviderKeys(e.target.checked)} />

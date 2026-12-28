@@ -760,9 +760,9 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
               aria-pressed={showCaptions}
               onClick={() => setShowCaptions((v) => !v)}
               aria-label={showCaptions ? 'Hide captions' : 'Show captions'}
-              className={`px-2.5 py-1.5 rounded-full ${showCaptions ? 'bg-white/20 text-white' : 'text-slate-400'}`}
+              className={`px-2 py-1.5 rounded-full whitespace-nowrap ${showCaptions ? 'bg-white/20 text-white' : 'text-slate-400'}`}
             >
-              CC
+              Captions
             </button>
             {showCaptions &&
               (['auto', 'en', 'ar'] as const).map((m) => (

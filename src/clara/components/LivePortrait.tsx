@@ -105,7 +105,7 @@ export const LivePortrait: React.FC<Props> = ({ src, name, speaking, mood, size 
   return (
     <div className="min-w-0">
       <div
-        className={`relative ${dim} mx-auto rounded-3xl overflow-hidden bg-gradient-to-br ${SCENES[part]} ${speaking ? 'clara-speaking' : ''}`}
+        className={`relative ${dim} mx-auto rounded-3xl overflow-hidden bg-gradient-to-br ${SCENES[part]} ${speaking ? 'clara-speaking clara-float' : 'clara-float-wide'}`}
         data-part={part}
         aria-label={`${name}, ${part} scene${speaking ? ', speaking' : ''}`}
       >

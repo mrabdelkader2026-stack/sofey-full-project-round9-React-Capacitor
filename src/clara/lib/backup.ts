@@ -1,8 +1,10 @@
 /**
  * Stage 12: full Back up / Restore of the app's local data as one JSON file.
  *
- * Backs up every localStorage key that starts with "clara_" or "sofey_"
- * (chats, memory, settings, theme, voice settings, skills, dialect, tasks...).
+ * One file, two sections:
+ *  - settings: preferences, persona, theme, voices, skills, dialect, engine choice...
+ *  - history:  chat messages, memory, notes, tasks, activity, bond, the saved call.
+ * "Export data" writes this same file, so whatever Export produces, Restore accepts.
  *
  * Left out on purpose:
  *  - secrets: Gmail and web-search credentials are never included. AI provider
@@ -25,13 +27,37 @@ const EXCLUDED = new Set([
 ]);
 const CONNECTORS_KEY = 'sofey_connectors_v1';
 export const BACKUP_FORMAT = 'sofey-backup';
+export const BACKUP_VERSION = 2;
+
+/** Keys that are what Sofey remembers and said, not how she is set up. */
+const HISTORY_KEYS = new Set([
+  'clara_messages_v1',
+  'clara_memory_v1',
+  'clara_activity_v1',
+  'clara_bond_v1',
+  'clara_notes_v1',
+  'clara_tasks_v1',
+  'clara_audiobook_bookmarks_v1',
+  'clara_rhythm_v1',
+  'sofey_call_session_v1',
+]);
 
 export interface BackupFile {
   format: typeof BACKUP_FORMAT;
-  version: 1;
+  version: 2 | 1;
   createdAt: string;
   includesProviderKeys?: true;
+  /** How she is set up. */
+  settings: Record<string, string>;
+  /** What she remembers and said. */
+  history: Record<string, string>;
+  /** Both sections flattened; this is what applyBackup writes back. */
   items: Record<string, string>;
+}
+
+export interface BackupSummary {
+  keys: number;
+  messages: number;
 }
 
 function allowedKey(k: string, includesProviderKeys = false): boolean {
@@ -50,27 +76,33 @@ function scrub(key: string, value: string): string {
 }
 
 export function buildBackup(includeProviderKeys = false): BackupFile {
-  const items: Record<string, string> = {};
+  const settings: Record<string, string> = {};
+  const history: Record<string, string> = {};
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
     if (!k || !allowedKey(k, includeProviderKeys)) continue;
     const v = localStorage.getItem(k);
     if (v === null) continue;
-    items[k] = scrub(k, v);
+    const target = HISTORY_KEYS.has(k) ? history : settings;
+    target[k] = scrub(k, v);
   }
+  const items = { ...settings, ...history };
   const includesProviderKeys = Object.keys(items).some((key) => PROVIDER_KEYS.has(key));
-  return { format: BACKUP_FORMAT, version: 1, createdAt: new Date().toISOString(), ...(includesProviderKeys ? { includesProviderKeys: true } : {}), items };
-}
-
-export interface BackupSummary {
-  keys: number;
-  messages: number;
+  return {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    createdAt: new Date().toISOString(),
+    ...(includesProviderKeys ? { includesProviderKeys: true as const } : {}),
+    settings,
+    history,
+    items,
+  };
 }
 
 export function summarize(b: BackupFile): BackupSummary {
   let messages = 0;
   try {
-    const raw = b.items['clara_messages_v1'];
+    const raw = b.history['clara_messages_v1'] ?? b.items['clara_messages_v1'];
     if (raw) {
       const arr = JSON.parse(raw);
       if (Array.isArray(arr)) messages = arr.length;
@@ -136,17 +168,48 @@ export function parseBackup(text: string): BackupFile {
   } catch {
     throw new Error('This file is not a Sofey backup (not valid JSON).');
   }
-  const b = data as Partial<BackupFile>;
-  if (!b || b.format !== BACKUP_FORMAT || b.version !== 1 || !b.items || typeof b.items !== 'object') {
+  const b = data as Partial<BackupFile> & { items?: Record<string, string> };
+  if (!b || typeof b !== 'object' || b.format !== BACKUP_FORMAT) {
+    // The old "Export data" button wrote a settings-only file with no format field.
+    // Name it instead of calling the file unreadable.
+    const legacy = data as { exportedAt?: unknown; profile?: unknown };
+    if (legacy && typeof legacy === 'object' && legacy.exportedAt && legacy.profile) {
+      throw new Error('This is the old "Export data" file: settings only, with no chat history. On the phone that has the chats, use Back up, then Restore that file here.');
+    }
     throw new Error('This file is not a Sofey backup.');
   }
-  const items: Record<string, string> = {};
   const includesProviderKeys = b.includesProviderKeys === true;
-  for (const [k, v] of Object.entries(b.items)) {
-    if (typeof v === 'string' && allowedKey(k, includesProviderKeys)) items[k] = scrub(k, v);
+  const rawSettings = b.settings && typeof b.settings === 'object' ? b.settings : {};
+  const rawHistory = b.history && typeof b.history === 'object' ? b.history : {};
+  const rawItems = b.items && typeof b.items === 'object' ? b.items : {};
+  const take = (source: Record<string, unknown>, into: Record<string, string>) => {
+    for (const [k, v] of Object.entries(source)) {
+      if (typeof v === 'string' && allowedKey(k, includesProviderKeys)) into[k] = scrub(k, v);
+    }
+  };
+  const settings: Record<string, string> = {};
+  const history: Record<string, string> = {};
+  take(rawSettings, settings);
+  take(rawHistory, history);
+  if (Object.keys(settings).length === 0 && Object.keys(history).length === 0) {
+    // v1 file: one flat map. Split it the way a new backup would.
+    const flat: Record<string, string> = {};
+    take(rawItems, flat);
+    for (const [k, v] of Object.entries(flat)) {
+      (HISTORY_KEYS.has(k) ? history : settings)[k] = v;
+    }
   }
+  const items = { ...settings, ...history };
   if (Object.keys(items).length === 0) throw new Error('The backup has no data in it.');
-  return { format: BACKUP_FORMAT, version: 1, createdAt: String(b.createdAt || ''), ...(includesProviderKeys && Object.keys(items).some((key) => PROVIDER_KEYS.has(key)) ? { includesProviderKeys: true } : {}), items };
+  return {
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    createdAt: String(b.createdAt || ''),
+    ...(includesProviderKeys && Object.keys(items).some((key) => PROVIDER_KEYS.has(key)) ? { includesProviderKeys: true as const } : {}),
+    settings,
+    history,
+    items,
+  };
 }
 
 /** Writes the backup's keys over the current ones. Keys not in the backup stay as they are. */
