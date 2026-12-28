@@ -27,6 +27,9 @@ export const AnimatedFace: React.FC<{
   const [srcs, setSrcs] = useState<[string, string]>([url, '']);
   const [front, setFront] = useState(0);
   const [videoUnavailable, setVideoUnavailable] = useState(false);
+  const [reducedMotion] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
 
   useEffect(() => {
     setVideoUnavailable(false);
@@ -73,21 +76,21 @@ export const AnimatedFace: React.FC<{
 
   return (
     <div className={`relative overflow-hidden ${className}`} role="img" aria-label={label}>
-      {videoUnavailable && (
-        <img src={posterUrl(lookId)} alt="" className="absolute inset-0 h-full w-full object-cover object-[50%_15%]" />
+      {(videoUnavailable || reducedMotion) && (
+        <img src={posterUrl(lookId)} alt="" width={720} height={720} decoding="async" className="absolute inset-0 h-full w-full object-cover object-[50%_15%]" />
       )}
-      {!videoUnavailable && [0, 1].map((i) =>
+      {!videoUnavailable && !reducedMotion && [0, 1].map((i) =>
         srcs[i] ? (
           <video
             key={i}
             ref={refs[i]}
             src={srcs[i]}
-            poster={i === 0 ? posterUrl(lookId) : undefined}
+            poster={posterUrl(lookId)}
             muted
             loop
             autoPlay
             playsInline
-            preload="auto"
+            preload={i === front ? "auto" : "metadata"}
             disablePictureInPicture
             onError={() => setVideoUnavailable(true)}
             onPlaying={() => onPlaying(i)}

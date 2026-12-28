@@ -137,7 +137,7 @@ function greeting(): string {
 }
 
 const card =
-  'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 min-w-0';
+  'sofey-cv bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 min-w-0';
 const chip = (active: boolean) =>
   `min-h-[36px] px-3 rounded-full text-xs font-medium border whitespace-nowrap transition-colors ${
     active
@@ -327,7 +327,7 @@ export const GirlfriendView: React.FC<GirlfriendViewProps> = ({
   const b_hero = (
 <>
         {/* Hero */}
-        <section className={`${card} bg-gradient-to-br from-rose-50 to-white dark:from-rose-950/30 dark:to-slate-900`}>
+        <section className={`${card} `}>
           <div className="flex items-center gap-4">
             <div className="w-20 shrink-0 lg:hidden">
               <LivePortrait src={avatarSrc} name={profile.name} speaking={speaking} mood={herMood.mood} size="sm" />
@@ -746,7 +746,7 @@ export const GirlfriendView: React.FC<GirlfriendViewProps> = ({
               aria-label="Reminder"
               className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
             />
-            <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2">
               <input
                 type="date"
                 value={remDate}
@@ -856,11 +856,11 @@ export const GirlfriendView: React.FC<GirlfriendViewProps> = ({
   }
   if (part === 'settings-ai') return <>{b_brain}</>;
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      <div className="lg:col-span-7 space-y-6 min-w-0">
+    <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] gap-6 items-start">
+      <div className="space-y-6 min-w-0">
         {b_hero}{b_nudges}{b_herday}{b_bedtime}{b_activities}{b_voicepicker}{b_audio}{b_story}{b_memory}
       </div>
-      <div className="lg:col-span-5 space-y-6 min-w-0">
+      <div className="space-y-6 min-w-0">
         {b_portrait}{b_looks}{b_bond}{b_handsfree}{b_error}{b_jokes}{b_sweet}{b_reminders}{b_brain}
       </div>
     </div>

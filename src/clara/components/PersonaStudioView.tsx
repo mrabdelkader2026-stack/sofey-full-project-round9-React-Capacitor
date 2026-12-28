@@ -91,9 +91,9 @@ export const PersonaStudioView: React.FC<PersonaStudioViewProps> = ({
   return (
     <div className="max-w-2xl mx-auto space-y-4 pb-4">
       {/* Choose Persona: two columns of tiles, dashed Add New last. */}
-      <section aria-label="Choose persona" className="space-y-2">
+      <section aria-label="Choose persona" className="sofey-cv space-y-2">
         <h3 className={h3}>Choose Persona</h3>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2">
           {personas.map((p) => {
             const on = activeId === p.id;
             return (
@@ -102,7 +102,7 @@ export const PersonaStudioView: React.FC<PersonaStudioViewProps> = ({
                   type="button"
                   onClick={() => apply(p)}
                   aria-pressed={on}
-                  className={`w-full h-full min-h-[86px] rounded-xl border p-2.5 text-left flex gap-2 min-w-0 ${
+                  className={`w-full h-full min-h-[86px] rounded-xl border p-2.5 text-start flex gap-2 min-w-0 ${
                     on
                       ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/30'
                       : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
@@ -126,7 +126,7 @@ export const PersonaStudioView: React.FC<PersonaStudioViewProps> = ({
                     type="button"
                     onClick={() => remove(p.id)}
                     aria-label={`Delete ${p.name}`}
-                    className="absolute top-1 right-1 w-6 h-6 rounded-full grid place-items-center text-slate-400 hover:text-rose-500"
+                    className="absolute top-1 end-1 w-6 h-6 rounded-full grid place-items-center text-slate-400 hover:text-rose-500"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>

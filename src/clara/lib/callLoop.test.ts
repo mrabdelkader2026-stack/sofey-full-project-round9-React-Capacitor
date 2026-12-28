@@ -484,7 +484,7 @@ describe('barge-in with a partial-results probe', () => {
     loop.stop();
   });
 
-  it('is on by default: the loop asks for a probe without being told', async () => {
+  it('is OFF by default: no probe is armed unless bargeIn is opted into', async () => {
     const h = harness();
     let asked = 0;
     (h.deps as unknown as { queue: string[] }).queue.push('hello');
@@ -496,7 +496,8 @@ describe('barge-in with a partial-results probe', () => {
       },
     });
     await settle(20);
-    expect(asked).toBe(1);
+    expect(asked).toBe(0);
+    expect(h.log.some((l) => l.startsWith('speak:'))).toBe(true); // she still speaks
     loop.stop();
   });
 
@@ -531,6 +532,160 @@ describe('barge-in with a partial-results probe', () => {
     const loop = runCallLoop(h.deps);
     await settle(60);
     expect(logs.some((l) => /did not settle/.test(l))).toBe(true);
+    expect(loop.phase()).toBe('listening');
+    loop.stop();
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Mic settle, silence backoff, ERROR_CLIENT, clause streaming
+ * ------------------------------------------------------------------ */
+
+describe('mic settle and recogniser cooldown', () => {
+  function recordingSleep() {
+    const sleeps: number[] = [];
+    return { sleeps, sleep: async (ms: number) => { sleeps.push(ms); } };
+  }
+
+  it('settles exactly 400 ms once after the greeting, before the mic opens', async () => {
+    const { sleeps, sleep } = recordingSleep();
+    const h = harness({ opening: 'Hi Sam, go ahead.', sleep });
+    const order: string[] = [];
+    const baseListen = h.deps.listen;
+    h.deps.listen = async (opts) => { order.push('listen'); return baseListen(opts); };
+    const loop = runCallLoop(h.deps);
+    await settle();
+    expect(sleeps).toEqual([400]);
+    expect(h.log[0]).toBe('speak:Hi Sam, go ahead.');
+    expect(order).toEqual(['listen']);
+    loop.stop();
+  });
+
+  it('settles 400 ms after each spoken reply, not stacked with retry backoff', async () => {
+    const { sleeps, sleep } = recordingSleep();
+    const h = harness({ sleep });
+    (h.deps as unknown as { queue: string[] }).queue.push('one', 'two');
+    const loop = runCallLoop(h.deps);
+    await settle(60);
+    // No greeting: first listen has no settle. One settle per reply.
+    expect(sleeps).toEqual([400, 400]);
+    loop.stop();
+  });
+
+  it('silence retries sleep with capped backoff instead of churning', async () => {
+    const { sleeps, sleep } = recordingSleep();
+    const h = harness({ sleep });
+    (h.deps as unknown as { queue: string[] }).queue.push(
+      '!ERROR_NO_MATCH', '!ERROR_NO_MATCH', '', '!ERROR_SPEECH_TIMEOUT', 'hey'
+    );
+    const loop = runCallLoop(h.deps);
+    await settle(60);
+    expect(sleeps.slice(0, 4)).toEqual([600, 1200, 2400, 4000]); // doubling, capped
+    expect(h.log).toContain('ask:hey');
+    expect(h.phases).not.toContain('error');
+    loop.stop();
+  });
+
+  it('ERROR_CLIENT / recognizer_busy are retryable with delay, not fatal', async () => {
+    expect(isRetryableListenError('ERROR_CLIENT')).toBe(true);
+    expect(isRetryableListenError({ code: 'error_client' })).toBe(true);
+    expect(isRetryableListenError('ERROR_RECOGNIZER_BUSY')).toBe(true);
+    const { sleeps, sleep } = recordingSleep();
+    const h = harness({ sleep });
+    (h.deps as unknown as { queue: string[] }).queue.push('!ERROR_CLIENT', '!ERROR_RECOGNIZER_BUSY', 'hello');
+    const loop = runCallLoop(h.deps);
+    await settle(60);
+    expect(h.phases).not.toContain('error');
+    expect(h.log).toContain('ask:hello');
+    expect(sleeps.slice(0, 2)).toEqual([350, 700]); // retry backoff, never zero
+    loop.stop();
+  });
+
+  it('gives up only after the capped number of consecutive client errors', async () => {
+    const h = harness({ listenRetryLimit: 2 });
+    (h.deps as unknown as { queue: string[] }).queue.push(
+      '!ERROR_CLIENT', '!ERROR_CLIENT', '!ERROR_CLIENT', 'later'
+    );
+    const loop = runCallLoop(h.deps);
+    await settle();
+    expect(loop.phase()).toBe('error');
+  });
+});
+
+describe('clause-streaming replies', () => {
+  it('speaks the first clause while the brain is still generating', async () => {
+    const h = harness();
+    (h.deps as unknown as { queue: string[] }).queue.push('hello');
+    let releaseBrain: () => void = () => {};
+    (h.deps as CallLoopDeps).ask = async (_t, onToken) => {
+      onToken?.('تمام يا حبيبي أنا هنا،');
+      onToken?.('تمام يا حبيبي أنا هنا، ولسه بكمل كلامي معاك دلوقتي');
+      await new Promise<void>((r) => { releaseBrain = r; });
+      return 'تمام يا حبيبي أنا هنا، ولسه بكمل كلامي معاك دلوقتي حالا';
+    };
+    const loop = runCallLoop(h.deps);
+    await settle(20);
+    // First clause already spoken; brain has not returned yet.
+    expect(h.log).toContain('speak:تمام يا حبيبي أنا هنا،');
+    expect(loop.phase()).toBe('speaking');
+    releaseBrain();
+    await settle(40);
+    expect(h.log).toContain('speak:ولسه بكمل كلامي معاك دلوقتي حالا');
+    expect(loop.phase()).toBe('listening');
+    loop.stop();
+  });
+
+  it('interrupt during streaming aborts generation and discards queued clauses', async () => {
+    const h = harness();
+    (h.deps as unknown as { queue: string[] }).queue.push('hello');
+    let aborted = false;
+    (h.deps as CallLoopDeps).ask = async (_t, onToken, signal) => {
+      signal?.addEventListener('abort', () => { aborted = true; });
+      onToken?.('one two three four five, six seven');
+      await new Promise<void>((r) => setTimeout(r, 60));
+      onToken?.('one two three four five, six seven eight nine ten eleven, twelve');
+      return 'one two three four five, six seven eight nine ten eleven, twelve';
+    };
+    const loop = runCallLoop(h.deps);
+    await settle(20);
+    expect(h.log).toContain('speak:one two three four five,');
+    loop.interrupt();
+    await settle(80);
+    expect(aborted).toBe(true);
+    expect(h.log.some((l) => l.includes('twelve'))).toBe(false);
+    expect(loop.phase()).toBe('listening');
+    loop.stop();
+  });
+
+  it('a brain failure after clauses were spoken keeps the partial reply', async () => {
+    const replies: string[] = [];
+    const h = harness({ onReply: (r) => replies.push(r) });
+    (h.deps as unknown as { queue: string[] }).queue.push('hello');
+    let calls = 0;
+    (h.deps as CallLoopDeps).ask = async (_t, onToken) => {
+      calls += 1;
+      onToken?.('one two three four five, six');
+      throw new Error('GGUF died mid-reply');
+    };
+    const loop = runCallLoop(h.deps);
+    await settle(40);
+    expect(calls).toBe(1); // no retry: she already said part of it
+    expect(h.log).toContain('speak:one two three four five,');
+    expect(replies[0]).toContain('one two three four five');
+    expect(loop.phase()).toBe('listening');
+    loop.stop();
+  });
+
+  it('non-streaming ask still works: whole reply flushed as clauses', async () => {
+    const h = harness();
+    (h.deps as unknown as { queue: string[] }).queue.push('hello');
+    (h.deps as CallLoopDeps).ask = async () =>
+      'First part of the answer here. Second part follows right after it now.';
+    const loop = runCallLoop(h.deps);
+    await settle(40);
+    const spoken = h.log.filter((l) => l.startsWith('speak:')).map((l) => l.slice(6));
+    expect(spoken.join(' ')).toContain('First part of the answer here.');
+    expect(spoken.join(' ')).toContain('Second part follows');
     expect(loop.phase()).toBe('listening');
     loop.stop();
   });

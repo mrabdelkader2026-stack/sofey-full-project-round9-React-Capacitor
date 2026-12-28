@@ -93,9 +93,15 @@ function platformDeps(): BargeDeps | null {
     return {
       open: (handlers, lang) => {
         let stopped = false;
-        const removers: Array<Promise<unknown>> = [];
+        // addListener resolves to a handle whose remove() unregisters the
+        // listener. Awaiting the promises alone (the old code) leaked two
+        // listeners per speaking turn, multiplying partial callbacks over
+        // a long call. Keep the handles and actually remove them.
+        const removers: Array<Promise<{ remove: () => Promise<void> }>> = [];
         const removeAll = () => {
-          removers.forEach((p) => void p.catch(() => undefined));
+          removers.splice(0).forEach((p) => {
+            void p.then((handle) => handle.remove()).catch(() => undefined);
+          });
         };
         try {
           removers.push(
@@ -255,6 +261,14 @@ export function startBargeProbe(opts: BargeProbeOptions): BargeProbe {
           if (settled) return;
           const clean = text.trim();
           if (clean) best = clean;
+          // Tear the platform session down now (removes its listeners);
+          // waiting for stop() would leak them, because finish() settles
+          // the probe and stop() then no-ops.
+          try {
+            session?.stop();
+          } catch {
+            // nothing to stop
+          }
           finish(best);
         },
         onFail: fail,

@@ -87,6 +87,22 @@ function base64PcmToFloat32(base64: string): Float32Array<ArrayBuffer> {
   return float32;
 }
 
+
+/** Isolated 1s timer leaf: ticking re-renders only this span. */
+const LiveCallTimer: React.FC<{ running: boolean }> = ({ running }) => {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!running) { setElapsed(0); return; }
+    const started = Date.now();
+    const t = window.setInterval(() => {
+      if (!document.hidden) setElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [running]);
+  const label = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
+  return <bdi dir="ltr" className="sofey-ltr">{label}</bdi>;
+};
+
 export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   onUnavailable,
   originalPortrait,
@@ -110,7 +126,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
   const [showCaptions, setShowCaptions] = useState(true);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const callRootRef = useRef<HTMLDivElement | null>(null);
   const [transcript, setTranscript] = useState<LiveTranscriptEntry[]>([]);
   const [callActions, setCallActions] = useState<string[]>([]);
   const [textNudge, setTextNudge] = useState('');
@@ -119,7 +135,6 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   ]);
   // The halo around her face follows the real voice level: his mic while he talks,
   // her audio while she talks. It decays back to rest when nobody is speaking.
-  const [ringLevel, setRingLevel] = useState(0);
 
   const unavailableRef = useRef(onUnavailable);
   unavailableRef.current = onUnavailable;
@@ -246,25 +261,21 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
     let cancelled = false;
     setStatus('connecting');
     setErrorMsg(null);
-    setElapsedSeconds(0);
     setTranscript([]);
     setCallActions([]);
     setMuted(false);
     mutedRef.current = false;
     levelRef.current = 0;
     lastVoiceAtRef.current = 0;
-    setRingLevel(0);
+    callRootRef.current?.style.setProperty('--ring', '0');
 
-    const timer = window.setInterval(() => {
-      setElapsedSeconds((s) => s + 1);
-    }, 1000);
-
-    // Smooth the ring: hold the level briefly, then fall away so it settles at rest.
+    // Smooth the ring via a CSS variable on the root: no React re-render per
+    // level tick, and the ticker pauses while the app is hidden.
     const levelTicker = window.setInterval(() => {
+      if (document.hidden) return;
       if (Date.now() - lastVoiceAtRef.current > 140) levelRef.current *= 0.7;
       if (levelRef.current < 0.01) levelRef.current = 0;
-      const next = levelRef.current;
-      setRingLevel((prev) => (Math.abs(prev - next) > 0.015 ? next : prev));
+      callRootRef.current?.style.setProperty('--ring', levelRef.current.toFixed(3));
     }, 70);
 
     const startCall = async () => {
@@ -468,8 +479,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
 
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
-      window.clearInterval(levelTicker);
+            window.clearInterval(levelTicker);
       cleanupCall();
     };
     // Intentionally initialize once when `open` flips true; voice/style switches call sendStartSession directly
@@ -523,13 +533,6 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
 
   if (!open) return null;
 
-  const formatTimer = (sec: number) => {
-    const mins = Math.floor(sec / 60)
-      .toString()
-      .padStart(2, '0');
-    const rem = (sec % 60).toString().padStart(2, '0');
-    return `${mins}:${rem}`;
-  };
 
   const handleSwitchVoice = (voiceName: VoiceName) => {
     stopPlaybackQueue();
@@ -566,13 +569,8 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
   const stateLabel =
     status === 'connecting' ? 'Connecting' : status === 'speaking' ? 'Speaking' : status === 'error' ? 'Issue' : muted ? 'Muted' : 'Listening';
   const stateColor =
-    status === 'error' ? '#f43f5e' : status === 'connecting' ? '#fbbf24' : status === 'speaking' ? '#22d3ee' : muted ? '#94a3b8' : '#34d399';
-  const warm = status !== 'speaking';
-  const ringA = warm ? '#ff8a7a' : '#5eead4';
-  const ringB = warm ? '#ffc58a' : '#f5d77a';
-  const glowAlpha = (0.2 + ringLevel * 0.3).toFixed(3);
-  const glow = warm ? `rgba(255,140,110,${glowAlpha})` : `rgba(80,220,210,${glowAlpha})`;
-  const pulse = 1 + ringLevel * 0.15;
+    status === 'error' ? '#E5484D' : status === 'connecting' || muted ? '#A89B8E' : '#E2923E';
+  const glow = 'radial-gradient(ellipse at 50% 42%, rgba(226,146,62,calc(0.14 + var(--ring, 0) * 0.24)) 0%, transparent 62%)';
 
   const entryText = lastEntry?.text || '';
   const entryArabic = isArabic(entryText);
@@ -605,20 +603,21 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
     window.setTimeout(() => setSavedReminder(null), 3000);
   };
 
-  const dockBtn = 'w-12 h-12 rounded-full grid place-items-center border border-white/10 bg-white/10 text-white active:scale-95 transition';
+  const dockBtn = 'sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center border border-[#3A2E24] bg-[#261F1A] text-[#F5EFE8]';
 
   return (
     <div
-      className="fixed inset-0 z-50 text-slate-100 overflow-hidden"
-      style={{ background: '#0B0A10' }}
+      ref={callRootRef}
+      className="fixed inset-0 z-50 text-[#F5EFE8] overflow-hidden"
+      style={{ background: '#120E0B' }}
       role="dialog"
       aria-modal="true"
       aria-label="Live phone call conversation"
     >
       {/* Portrait zone: full-bleed, with state vignette and bottom scrim */}
       <div className="absolute inset-x-0 top-0 h-[78%] pointer-events-none" aria-hidden="true">
-        <div className="absolute inset-0" style={{ background: `radial-gradient(ellipse at 50% 42%, ${glow} 0%, transparent 62%)` }} />
-        <div className="absolute inset-x-0 top-0 bottom-0 overflow-hidden" style={{ WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)' }}>
+        <div className="absolute inset-0" style={{ background: glow }} />
+        <div className="absolute inset-x-0 top-0 bottom-0 overflow-hidden">
           <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-full h-full" roundedClass="rounded-none" />
         </div>
         {/* The original portrait is opaque, so knock out the rings along its silhouette. */}
@@ -627,19 +626,19 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
             viewBox="0 0 300 400"
             preserveAspectRatio="none"
             className="absolute inset-x-0 top-[3%] w-full h-[57%] pointer-events-none"
-            style={{ transform: `scale(${pulse})`, transition: 'transform 90ms linear' }}
+            style={{ transform: 'scale(calc(1 + var(--ring, 0) * 0.15))', transition: 'transform 90ms linear' }}
             aria-hidden="true"
           >
             <defs>
               <linearGradient id="haloRose" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#ffc4b4" stopOpacity="0.95" />
-                <stop offset="0.55" stopColor="#ff8f7a" stopOpacity="0.5" />
-                <stop offset="1" stopColor="#ff8f7a" stopOpacity="0" />
+                <stop offset="0" stopColor="#FFD9A8" stopOpacity="0.95" />
+                <stop offset="0.55" stopColor="#E2923E" stopOpacity="0.5" />
+                <stop offset="1" stopColor="#E2923E" stopOpacity="0" />
               </linearGradient>
               <linearGradient id="haloMint" x1="1" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor="#a8f6e2" stopOpacity="0.95" />
-                <stop offset="0.55" stopColor="#6fe8c8" stopOpacity="0.45" />
-                <stop offset="1" stopColor="#6fe8c8" stopOpacity="0" />
+                <stop offset="0" stopColor="#FFBF70" stopOpacity="0.95" />
+                <stop offset="0.55" stopColor="#E2923E" stopOpacity="0.45" />
+                <stop offset="1" stopColor="#E2923E" stopOpacity="0" />
               </linearGradient>
               <filter id="haloGlow" x="-40%" y="-40%" width="180%" height="180%">
                 <feGaussianBlur stdDeviation="4.5" />
@@ -647,28 +646,28 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
             </defs>
             <g fill="none" strokeLinecap="round">
               {/* soft glow pass behind the fine loops */}
-              <g filter="url(#haloGlow)" opacity={0.3 + ringLevel * 0.55} strokeWidth={2.6 + ringLevel * 3.4}>
+              <g filter="url(#haloGlow)" style={{ opacity: 'calc(0.3 + var(--ring, 0) * 0.55)', strokeWidth: 'calc(2.6 + var(--ring, 0) * 3.4)' }}>
                 <ellipse cx="150" cy="196" rx="104" ry="126" stroke="url(#haloRose)" className="sofey-loop-a" style={{ transformOrigin: '150px 196px' }} />
                 <ellipse cx="150" cy="196" rx="112" ry="120" stroke="url(#haloMint)" className="sofey-loop-b" style={{ transformOrigin: '150px 196px' }} />
               </g>
               {/* the fine loops themselves */}
-              <ellipse cx="150" cy="196" rx="104" ry="126" stroke="url(#haloRose)" strokeWidth={1.1 + ringLevel * 0.9} opacity={0.9} className="sofey-loop-a" style={{ transformOrigin: '150px 196px' }} />
-              <ellipse cx="150" cy="196" rx="112" ry="120" stroke="url(#haloMint)" strokeWidth={1 + ringLevel * 0.9} opacity={0.85} className="sofey-loop-b" style={{ transformOrigin: '150px 196px' }} />
-              <ellipse cx="150" cy="196" rx="120" ry="132" stroke="url(#haloRose)" strokeWidth={0.8 + ringLevel * 0.5} opacity={0.4 + ringLevel * 0.35} className="sofey-loop-c" style={{ transformOrigin: '150px 196px' }} />
-              <ellipse cx="150" cy="196" rx="96" ry="118" stroke="url(#haloMint)" strokeWidth={0.7 + ringLevel * 0.4} opacity={0.3 + ringLevel * 0.3} className="sofey-loop-d" style={{ transformOrigin: '150px 196px' }} />
+              <ellipse cx="150" cy="196" rx="104" ry="126" stroke="url(#haloRose)" style={{ opacity: '0.9', strokeWidth: 'calc(1.1 + var(--ring, 0) * 0.9)', transformOrigin: '150px 196px' }} className="sofey-loop-a" />
+              <ellipse cx="150" cy="196" rx="112" ry="120" stroke="url(#haloMint)" style={{ opacity: '0.85', strokeWidth: 'calc(1 + var(--ring, 0) * 0.9)', transformOrigin: '150px 196px' }} className="sofey-loop-b" />
+              <ellipse cx="150" cy="196" rx="120" ry="132" stroke="url(#haloRose)" style={{ opacity: 'calc(0.4 + var(--ring, 0) * 0.35)', strokeWidth: 'calc(0.8 + var(--ring, 0) * 0.5)', transformOrigin: '150px 196px' }} className="sofey-loop-c" />
+              <ellipse cx="150" cy="196" rx="96" ry="118" stroke="url(#haloMint)" style={{ opacity: 'calc(0.3 + var(--ring, 0) * 0.3)', strokeWidth: 'calc(0.7 + var(--ring, 0) * 0.4)', transformOrigin: '150px 196px' }} className="sofey-loop-d" />
               {/* the small lights that drift with her voice */}
-              <g fill="#fff1e8" opacity={0.2 + ringLevel * 0.65}>
-                <circle cx="56" cy="148" r={1.5 + ringLevel * 1.5} />
-                <circle cx="248" cy="126" r={1.2 + ringLevel * 1.3} />
-                <circle cx="234" cy="270" r={1.4 + ringLevel * 1.4} />
-                <circle cx="70" cy="264" r={1.1 + ringLevel * 1.2} />
-                <circle cx="150" cy="62" r={1.3 + ringLevel * 1.2} />
+              <g fill="#fff1e8" style={{ opacity: 'calc(0.2 + var(--ring, 0) * 0.65)' }}>
+                <circle cx="56" cy="148" r="1.5" style={{ r: 'calc(1.5px + var(--ring, 0) * 1.5px)' }} />
+                <circle cx="248" cy="126" r="1.2" style={{ r: 'calc(1.2px + var(--ring, 0) * 1.3px)' }} />
+                <circle cx="234" cy="270" r="1.4" style={{ r: 'calc(1.4px + var(--ring, 0) * 1.4px)' }} />
+                <circle cx="70" cy="264" r="1.1" style={{ r: 'calc(1.1px + var(--ring, 0) * 1.2px)' }} />
+                <circle cx="150" cy="62" r="1.3" style={{ r: 'calc(1.3px + var(--ring, 0) * 1.2px)' }} />
               </g>
             </g>
           </svg>
         </div>}
       </div>
-      <div className="absolute inset-x-0 bottom-0 h-[48%] pointer-events-none" style={{ background: 'linear-gradient(to top,#0B0A10 35%,rgba(11,10,16,0.0))' }} aria-hidden="true" />
+      <div className="absolute inset-x-0 bottom-0 h-[48%] pointer-events-none" style={{ background: 'linear-gradient(to top,#120E0B 35%,rgba(18,14,11,0))' }} aria-hidden="true" />
       <style>{`
         @keyframes sofeyLoopA{0%{transform:rotate(-19deg) scale(1)}50%{transform:rotate(-13deg) scale(1.02)}100%{transform:rotate(-19deg) scale(1)}}
         @keyframes sofeyLoopB{0%{transform:rotate(13deg) scale(1.01)}50%{transform:rotate(7deg) scale(0.99)}100%{transform:rotate(13deg) scale(1.01)}}
@@ -683,17 +682,17 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
 
       {/* Top zone */}
       <div className="absolute inset-x-0 top-0 z-10 px-4 pt-[max(14px,env(safe-area-inset-top))] flex items-start justify-between">
-        <button type="button" onClick={handleEndCall} aria-label="Back (ends the call)" className="w-11 h-11 rounded-full grid place-items-center bg-white/10 border border-white/10">
+        <button type="button" onClick={handleEndCall} aria-label="Back (ends the call)" className="sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center bg-[#261F1A] border border-[#3A2E24]">
           <ChevronLeft className="w-5 h-5" />
         </button>
         <div className="flex flex-col items-center gap-1.5 pt-0.5">
           <h2 className="text-2xl font-display font-bold text-white leading-none">{profile.name}</h2>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs text-slate-200 tabular-nums">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#261F1A] border border-[#3A2E24] px-3 py-1 text-xs text-[#E8DCCB]" role="status">
             <span className="w-2 h-2 rounded-full" style={{ background: stateColor }} />
-            {formatTimer(elapsedSeconds)} · {stateLabel}
+            <LiveCallTimer running={open} /> · {stateLabel}
           </span>
         </div>
-        <button type="button" onClick={() => setSheetOpen(true)} aria-label="Call settings" className="w-11 h-11 rounded-full grid place-items-center bg-white/10 border border-white/10">
+        <button type="button" onClick={() => setSheetOpen(true)} aria-label="Call settings" className="sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center bg-[#261F1A] border border-[#3A2E24]">
           <Settings className="w-5 h-5" />
         </button>
       </div>
@@ -704,25 +703,28 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
           <div className="rounded-2xl bg-rose-950/80 border border-rose-800 px-3.5 py-2.5 text-xs text-rose-200 text-center">{errorMsg}</div>
         )}
         {showCaptions && (
-          <div className="rounded-[24px] bg-white/10 border border-white/10 backdrop-blur-md px-4 py-3">
+          <div className="rounded-[24px] bg-[#1E1814]/95 border border-[#3A2E24] px-4 py-3">
             <div
               className="overflow-hidden space-y-1.5"
-              style={{ maxHeight: 112, WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 18px)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 18px)' }}
+              style={{ maxHeight: '32dvh', minHeight: 96, overflowY: 'auto', scrollbarWidth: 'none' }}
             >
               {!entryText ? (
                 <p className="text-xs text-slate-400 text-center py-3">Captions appear here as you talk.</p>
               ) : (
                 <>
                   {lastEntry && (
-                    <p className="text-[10px] uppercase tracking-wide text-slate-400">{lastEntry.role === 'user' ? 'You' : profile.name}</p>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[#F0B070]">{lastEntry.role === 'user' ? 'You' : profile.name}</p>
                   )}
                   <p
-                    dir="auto"
+                    dir={captionIsArabic ? 'rtl' : 'auto'}
                     lang={captionIsArabic ? 'ar' : undefined}
-                    className={`text-[15px] leading-snug ${captionIsArabic ? 'text-amber-100/90 text-right' : 'text-white'}`}
+                    className={`sofey-caption-ar text-[16px] ${captionIsArabic ? 'text-[#FFD9A8] text-start' : 'text-[#F5EFE8]'}`}
                   >
                     {captionLine}
                   </p>
+                  {captionMode === 'auto' && trText && trText !== entryText && (
+                    <p dir="auto" className="sofey-gloss text-[13px] leading-snug">{trText}</p>
+                  )}
                   {pending && <p className="text-[10px] text-slate-500">Translating…</p>}
                 </>
               )}
@@ -730,7 +732,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
           </div>
         )}
         {(showReminder || savedReminder) && (
-          <div className="flex items-center gap-2 rounded-2xl bg-white/10 border border-white/10 backdrop-blur-md pl-3 pr-1.5 py-1.5 text-xs text-slate-100">
+          <div className="flex items-center gap-2 rounded-2xl bg-[#1E1814]/95 border border-[#3A2E24] ps-3 pe-1.5 py-1.5 text-xs text-slate-100">
             <Sparkles className="w-4 h-4 text-amber-200 shrink-0" />
             <span className="flex-1 min-w-0 truncate">
               {savedReminder ? 'Saved to your reminders' : `Reminder: ${reminderLabel}`}
@@ -753,7 +755,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
 
       {/* Bottom dock */}
       <div className="absolute inset-x-0 bottom-0 z-10 px-3 pb-[max(14px,env(safe-area-inset-bottom))]">
-        <div className="mx-auto max-w-md flex items-center justify-between gap-1.5 rounded-full bg-white/10 border border-white/10 backdrop-blur-md px-3 py-2.5">
+        <div className="mx-auto max-w-md flex items-center justify-between gap-1.5 rounded-full bg-[#1E1814]/95 border border-[#3A2E24] px-3 py-2.5">
           <div className="flex items-center rounded-full bg-black/30 p-0.5 text-[11px] font-semibold" role="group" aria-label="Captions">
             <button
               type="button"
@@ -780,7 +782,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
           <button type="button" onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={muted} className={`${dockBtn} ${muted ? '!bg-amber-500 !text-slate-950' : ''}`}>
             {muted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
           </button>
-          <button type="button" onClick={handleEndCall} aria-label="End voice call" style={{ background: "#ef4444" }} className="w-[72px] h-[72px] -my-3 rounded-full text-white grid place-items-center shadow-lg shadow-rose-900/50 active:scale-95 transition">
+          <button type="button" onClick={handleEndCall} aria-label="End voice call" style={{ background: "#C62F3B" }} className="sofey-press w-[72px] h-[72px] -my-3 shrink-0 rounded-full text-white grid place-items-center">
             <span className="flex flex-col items-center gap-0.5 text-[10px] font-semibold"><PhoneOff className="w-6 h-6" />End Call</span>
           </button>
           <button type="button" onClick={stopPlaybackQueue} aria-label="Skip her current reply" className={dockBtn}>
@@ -788,7 +790,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
           </button>
           <div className={`${dockBtn} relative !cursor-default`} role="img" aria-label="Open mic, hands-free voice detection is on" title="Hands-free: voice detection is on">
             <AudioLines className="w-5 h-5" />
-            <span className="absolute -bottom-1 -right-1 text-[8px] font-bold rounded-full bg-slate-700 px-1 py-px">VAD</span>
+            <span className="absolute -bottom-1 -end-1 text-[9px] font-bold rounded-full bg-[#3A2E24] px-1 py-px">VAD</span>
           </div>
         </div>
       </div>
@@ -796,7 +798,7 @@ export const LivePhoneCallModal: React.FC<LivePhoneCallModalProps> = ({
       {/* Settings sheet: voices, style, silent text, coming-soon items */}
       {sheetOpen && (
         <div className="absolute inset-0 z-20 flex flex-col justify-end bg-black/60" onClick={() => setSheetOpen(false)}>
-          <div className="rounded-t-[28px] bg-[#16141f] border-t border-white/10 px-5 pt-4 pb-6 max-h-[80%] overflow-y-auto space-y-4" onClick={(e) => e.stopPropagation()}>
+          <div className="rounded-t-[28px] bg-[#1E1814] border-t border-[#3A2E24] px-5 pt-4 pb-[max(24px,env(safe-area-inset-bottom))] max-h-[85%] overflow-y-auto space-y-4" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-white">Call settings</h3>
               <button type="button" onClick={() => setSheetOpen(false)} aria-label="Close" className="w-9 h-9 rounded-full grid place-items-center bg-white/10"><X className="w-4 h-4" /></button>

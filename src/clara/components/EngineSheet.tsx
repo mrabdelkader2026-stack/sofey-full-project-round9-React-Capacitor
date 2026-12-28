@@ -144,13 +144,13 @@ export const EngineSheet: React.FC<EngineSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[65] flex items-end justify-center bg-slate-950/60 backdrop-blur-sm"
+      className="fixed inset-0 z-[65] flex items-end justify-center bg-black/70"
       role="dialog"
       aria-label="AI Engine"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-5 pt-3 pb-safe"
+        className="w-full max-w-lg max-h-[85%] overflow-y-auto rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-5 pt-3 pb-safe"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drag handle (E) */}
@@ -171,7 +171,7 @@ export const EngineSheet: React.FC<EngineSheetProps> = ({
         </div>
 
         {/* P4.17: routing tabs with one-line help */}
-        <div className="mt-3 grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800" role="tablist" aria-label="Engine routing">
+        <div className="mt-3 grid grid-cols-[repeat(3,minmax(0,1fr))] gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800" role="tablist" aria-label="Engine routing">
           {TAB_ORDER.map((tab) => (
             <button
               key={tab}
@@ -223,7 +223,7 @@ export const EngineSheet: React.FC<EngineSheetProps> = ({
                       type="button"
                       disabled={!!busy || (!isHave && !online)}
                       onClick={() => (isLoaded ? unloadBrain() : void get(m.id))}
-                      className={`w-full text-left rounded-xl border p-3.5 transition-colors ${
+                      className={`w-full text-start rounded-xl border p-3.5 transition-colors ${
                         isLoaded
                           ? 'border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20'
                           : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
@@ -240,7 +240,7 @@ export const EngineSheet: React.FC<EngineSheetProps> = ({
                             />
                             {m.label}
                             {isLoaded && (
-                              <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white text-[10px] font-semibold px-2 py-0.5">
+                              <span className="ms-1 inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white text-[10px] font-semibold px-2 py-0.5">
                                 <CheckCircle2 className="w-3 h-3" /> Active
                               </span>
                             )}
@@ -317,7 +317,7 @@ export const EngineSheet: React.FC<EngineSheetProps> = ({
                         <p className="text-sm font-bold truncate">
                           {m.name}{' '}
                           {active && (
-                            <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white text-[10px] font-semibold px-2 py-0.5">
+                            <span className="ms-1 inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white text-[10px] font-semibold px-2 py-0.5">
                               <CheckCircle2 className="w-3 h-3" /> Active
                             </span>
                           )}

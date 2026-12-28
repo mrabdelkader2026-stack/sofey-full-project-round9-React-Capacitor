@@ -8,11 +8,14 @@ import { Wllama, ModelManager } from '@wllama/wllama';
 import { cpuThreadsPref } from './cpuThreads';
 import wasmUrl from '@wllama/wllama/esm/wasm/wllama.wasm?url';
 import { deleteNativeModelFile, nativeModelFilesAvailable, pickNativeModelFile } from './nativeModelFiles';
+import { assessCatalogModel, trimHistoryToBudget } from './brainBudget';
 
 export interface BrainModel {
   id: string;
   label: string;
   sizeLabel: string;
+  /** Model file size in MB, for the catalog RAM guardrail (brainBudget.ts). */
+  sizeMb: number;
   url: string;
   note: string;
   legacy?: boolean;
@@ -23,6 +26,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     id: 'qwen35-0.8b',
     label: 'Light',
     sizeLabel: '507 MB',
+    sizeMb: 507,
     url: 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf',
     note: 'Recommended starting point for phones with 6 GB RAM. Chat, quick answers and short rewrites; supports many languages, including Arabic.',
   },
@@ -30,6 +34,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     id: 'gemma3-1b',
     label: 'Balanced',
     sizeLabel: '768 MB',
+    sizeMb: 768,
     url: 'https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf',
     note: 'Warm, natural girlfriend chat and good writing.',
   },
@@ -37,6 +42,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     id: 'qwen35-2b',
     label: 'Smart',
     sizeLabel: '1.2 GB',
+    sizeMb: 1228,
     url: 'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf',
     note: 'More capable for work tasks, but may cause memory pressure on a 6 GB phone. Test only after the Light model.',
   },
@@ -45,6 +51,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     id: 'qwen-0.5b',
     label: 'Light (old)',
     sizeLabel: '491 MB',
+    sizeMb: 491,
     url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf',
     note: 'Previous light model.',
     legacy: true,
@@ -53,6 +60,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     id: 'llama-1b',
     label: 'Balanced (old)',
     sizeLabel: '808 MB',
+    sizeMb: 808,
     url: 'https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf',
     note: 'Previous balanced model.',
     legacy: true,
@@ -61,6 +69,7 @@ export const BRAIN_MODELS: BrainModel[] = [
     id: 'qwen-1.5b',
     label: 'Best (old)',
     sizeLabel: '1.1 GB',
+    sizeMb: 1126,
     url: 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf',
     note: 'Previous best model.',
     legacy: true,
@@ -165,6 +174,8 @@ let wllama: Wllama | null = null;
 let nativeLlamaContext: any = null;
 let loadedId: string | null = null;
 let loading: Promise<void> | null = null;
+/** Context window the loaded model was actually opened with (history budget). */
+let loadedContext = 2048;
 
 const listeners = new Set<() => void>();
 export const onBrainChange = (fn: () => void) => {
@@ -194,10 +205,34 @@ export async function downloadedModels(): Promise<string[]> {
   }
 }
 
-export async function loadBrain(id: string, onProgress?: (fraction: number) => void) {
+/**
+ * RAM assessment for a catalog tier on this phone (see brainBudget.ts).
+ * UI can call this before loading to warn/confirm; loadBrain enforces it.
+ */
+export function assessBrainModel(id: string, opts: { ramGb?: number; allowHeavy?: boolean } = {}) {
   const model = BRAIN_MODELS.find((m) => m.id === id);
   if (!model) throw new Error('Unknown model');
-  if (loadedId === id && brainReady()) return;
+  return assessCatalogModel(model, BRAIN_MODELS.filter((m) => !m.legacy), opts);
+}
+
+/**
+ * Load a catalog model via wllama WASM. Guardrail: a tier that wants more
+ * RAM than the phone reports (Smart 1.2 GB on a 6 GB phone) defaults DOWN
+ * to the largest tier that fits, with a console warning, unless
+ * `allowHeavy` is passed (explicit user confirmation). Returns the id of
+ * the model actually loaded.
+ */
+export async function loadBrain(
+  id: string,
+  onProgress?: (fraction: number) => void,
+  opts: { allowHeavy?: boolean } = {}
+): Promise<string> {
+  const requested = BRAIN_MODELS.find((m) => m.id === id);
+  if (!requested) throw new Error('Unknown model');
+  const assessment = assessCatalogModel(requested, BRAIN_MODELS.filter((m) => !m.legacy), opts);
+  if (assessment.warning) console.warn(`[offlineBrain] ${assessment.warning}`);
+  const model = BRAIN_MODELS.find((m) => m.id === assessment.effectiveId) ?? requested;
+  if (loadedId === model.id && brainReady()) return model.id;
   if (loading) await loading.catch(() => undefined);
   loading = (async () => {
     if (nativeLlamaContext) { await nativeLlamaContext.release().catch(() => undefined); nativeLlamaContext = null; }
@@ -206,8 +241,8 @@ export async function loadBrain(id: string, onProgress?: (fraction: number) => v
     try {
       await navigator.storage?.persist?.();
       const est = await navigator.storage?.estimate?.();
-      const have = (await downloadedModels()).includes(id);
-      const needMb = parseFloat(model.sizeLabel) * (model.sizeLabel.includes('GB') ? 1024 : 1);
+      const have = (await downloadedModels()).includes(model.id);
+      const needMb = model.sizeMb;
       if (!have && est?.quota && est.usage !== undefined && (est.quota - est.usage) / 1048576 < needMb * 1.05) {
         throw new Error(`Not enough free storage for this model (needs about ${model.sizeLabel}). Free up space or pick a smaller one.`);
       }
@@ -221,13 +256,14 @@ export async function loadBrain(id: string, onProgress?: (fraction: number) => v
     wllama = null;
     const fresh = instance();
     await fresh.loadModelFromUrl(model.url, {
-      // Context sized by device RAM (P2.10); modest on 6 GB Android devices.
-      n_ctx: (() => { const ram = typeof navigator !== 'undefined' ? Number((navigator as any).deviceMemory || 0) : 0; return ram >= 8 ? 4096 : ram >= 6 ? 3072 : 2048; })(),
+      // Context sized by the RAM assessment (P2.10 + catalog guardrail).
+      n_ctx: assessment.context,
       useCache: true,
       progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0),
     });
-    loadedId = id;
-    saveBrainPrefs({ ...loadBrainPrefs(), modelId: id });
+    loadedId = model.id;
+    loadedContext = assessment.context;
+    saveBrainPrefs({ ...loadBrainPrefs(), modelId: model.id });
   })();
   try {
     await loading;
@@ -235,6 +271,7 @@ export async function loadBrain(id: string, onProgress?: (fraction: number) => v
     loading = null;
     emit();
   }
+  return model.id;
 }
 
 /** Import a GGUF into local storage. Android's native picker stores large files privately without JS Blob conversion. */
@@ -271,7 +308,8 @@ export async function loadBrainFile(file: File, onProgress?: (fraction: number) 
     loadedId = null;
     const objectUrl = URL.createObjectURL(file);
     try {
-      await fresh.loadModelFromUrl(objectUrl, { n_ctx: runtimeContext(file.size), useCache: false, progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0) });
+      loadedContext = runtimeContext(file.size);
+      await fresh.loadModelFromUrl(objectUrl, { n_ctx: loadedContext, useCache: false, progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0) });
       loadedId = id;
       saveBrainPrefs({ ...loadBrainPrefs(), modelId: id, autoLoad: true });
       (window as any).__claraLocalModelUrl = objectUrl;
@@ -306,6 +344,7 @@ export async function loadImportedBrain(id: string, onProgress?: (fraction: numb
       const autoThreads = Math.min(6, Math.max(4, (typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 4 : 4) - 2));
       const threadCount = cpuThreadsPref() || autoThreads;
       try {
+        loadedContext = contextSize;
         nativeLlamaContext = await initLlama({
           model: record.nativePath,
           n_ctx: contextSize,
@@ -344,7 +383,8 @@ export async function loadImportedBrain(id: string, onProgress?: (fraction: numb
     loadedId = null;
     const objectUrl = URL.createObjectURL(file);
     try {
-      await fresh.loadModelFromUrl(objectUrl, { n_ctx: runtimeContext(record.size), useCache: false, progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0) });
+      loadedContext = runtimeContext(record.size);
+      await fresh.loadModelFromUrl(objectUrl, { n_ctx: loadedContext, useCache: false, progressCallback: ({ loaded, total }: { loaded: number; total: number }) => onProgress?.(total ? loaded / total : 0) });
       loadedId = id;
       (window as any).__claraLocalModelUrl = objectUrl;
       saveBrainPrefs({ ...loadBrainPrefs(), modelId: id, autoLoad: true });
@@ -393,8 +433,13 @@ export interface BrainTurn {
 export interface BrainOptions {
   maxTokens?: number;
   temperature?: number;
-  /** How many past turns to keep (default 10). */
+  /** How many past turns to keep at most (default 10), before budget trim. */
   turns?: number;
+  /** Generation ceiling in ms (default 120s; 0 disables). Partial text is
+   *  returned on timeout rather than losing the whole reply. */
+  timeoutMs?: number;
+  /** Context budget override (defaults to the loaded model's context). */
+  contextTokens?: number;
 }
 
 /** Removes hidden reasoning blocks that some models (Qwen 3/3.5) emit. */
@@ -405,8 +450,33 @@ export function stripThinking(t: string) {
   return out.replace(/^\s+/, '');
 }
 
-/** Generates a reply on-device. Streams tokens through onToken. */
-export async function brainReply(
+/**
+ * Generates a reply on-device. Streams cumulative tokens through onToken.
+ *
+ * Single-flight: concurrent callers (voice turn + rolling summary + chat)
+ * queue behind the in-flight generation instead of running two decoders
+ * against one context, which corrupts output and doubles memory pressure.
+ * A caller aborted while queued never starts.
+ */
+let generationTail: Promise<unknown> = Promise.resolve();
+
+export function brainReply(
+  system: string,
+  history: BrainTurn[],
+  onToken?: (soFar: string) => void,
+  signal?: AbortSignal,
+  opts: BrainOptions = {}
+): Promise<string> {
+  const run = () => brainReplyInner(system, history, onToken, signal, opts);
+  const result = generationTail.then(run, run);
+  generationTail = result.then(
+    () => undefined,
+    () => undefined
+  );
+  return result;
+}
+
+async function brainReplyInner(
   system: string,
   history: BrainTurn[],
   onToken?: (soFar: string) => void,
@@ -414,55 +484,94 @@ export async function brainReply(
   opts: BrainOptions = {}
 ) {
   if (!brainReady()) throw new Error('Offline brain not loaded');
-  const messages = [{ role: 'system' as const, content: system }, ...history.slice(-(opts.turns ?? 10))];
-  if (nativeLlamaContext) {
-    if (signal?.aborted) throw new DOMException('Generation cancelled', 'AbortError');
-    let raw = '';
-    const stopNative = () => { void nativeLlamaContext?.stopCompletion?.().catch(() => undefined); };
-    signal?.addEventListener('abort', stopNative, { once: true });
-    try {
-      const result = await nativeLlamaContext.completion({
+  if (signal?.aborted) throw new DOMException('Generation cancelled', 'AbortError');
+  // History trimmed to the context budget: system prompt always kept,
+  // oldest turns dropped first (brainBudget.trimHistoryToBudget).
+  const recent = history.slice(-(opts.turns ?? 10));
+  const trimmed = trimHistoryToBudget(
+    system,
+    recent,
+    opts.contextTokens ?? loadedContext,
+    opts.maxTokens ?? 220
+  );
+  const messages = [{ role: 'system' as const, content: system }, ...trimmed];
+
+  // One abort channel for caller cancellation AND the generation timeout.
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutMs = opts.timeoutMs ?? 120000;
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+  const onExternalAbort = () => controller.abort();
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+  let raw = '';
+  try {
+    if (nativeLlamaContext) {
+      const stopNative = () => { void nativeLlamaContext?.stopCompletion?.().catch(() => undefined); };
+      controller.signal.addEventListener('abort', stopNative, { once: true });
+      try {
+        const result = await nativeLlamaContext.completion({
+          messages,
+          n_predict: opts.maxTokens ?? 220,
+          temperature: opts.temperature ?? 0.8,
+          top_p: 0.9,
+          top_k: 40,
+          jinja: true,
+          enable_thinking: false,
+          chat_template_kwargs: { enable_thinking: false },
+        }, (event: any) => {
+          const token = typeof event?.token === 'string' ? event.token : '';
+          if (token) {
+            raw += token;
+            const shown = stripThinking(raw);
+            if (shown) onToken?.(shown);
+          }
+        });
+        raw = result?.content || result?.text || raw;
+      } finally {
+        controller.signal.removeEventListener('abort', stopNative);
+      }
+    } else {
+      if (!wllama) throw new Error('Offline brain runtime is not ready');
+      const stream = await wllama.createChatCompletion({
         messages,
-        n_predict: opts.maxTokens ?? 220,
+        stream: true,
+        max_tokens: opts.maxTokens ?? 220,
         temperature: opts.temperature ?? 0.8,
-        top_p: 0.9,
-        top_k: 40,
-        jinja: true,
-        enable_thinking: false,
+        abortSignal: controller.signal,
+        // Qwen 3.x: answer directly, without a long hidden "thinking" phase.
         chat_template_kwargs: { enable_thinking: false },
-      }, (event: any) => {
-        const token = typeof event?.token === 'string' ? event.token : '';
-        if (token) {
-          raw += token;
+      });
+      for await (const chunk of stream) {
+        const t = chunk.choices?.[0]?.delta?.content;
+        if (t) {
+          raw += t;
           const shown = stripThinking(raw);
           if (shown) onToken?.(shown);
         }
-      });
-      return stripThinking(result?.content || result?.text || raw).trim();
-    } finally {
-      signal?.removeEventListener('abort', stopNative);
+      }
     }
+  } catch (err) {
+    if (signal?.aborted) throw new DOMException('Generation cancelled', 'AbortError');
+    if (!timedOut) throw err;
+    // Timeout falls through: partial text below is better than no reply.
+  } finally {
+    if (timer) clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
   }
-  if (!wllama) throw new Error('Offline brain runtime is not ready');
-  const stream = await wllama.createChatCompletion({
-    messages,
-    stream: true,
-    max_tokens: opts.maxTokens ?? 220,
-    temperature: opts.temperature ?? 0.8,
-    abortSignal: signal,
-    // Qwen 3.x: answer directly, without a long hidden "thinking" phase.
-    chat_template_kwargs: { enable_thinking: false },
-  });
-  let raw = '';
-  for await (const chunk of stream) {
-    const t = chunk.choices?.[0]?.delta?.content;
-    if (t) {
-      raw += t;
-      const shown = stripThinking(raw);
-      if (shown) onToken?.(shown);
-    }
+  if (signal?.aborted) throw new DOMException('Generation cancelled', 'AbortError');
+  const text = stripThinking(raw).trim();
+  if (timedOut && !text) {
+    throw new Error(`The on-device model did not answer within ${Math.round(timeoutMs / 1000)} seconds. Try the Light model or a shorter question.`);
   }
-  return stripThinking(raw).trim();
+  if (timedOut) console.warn('[offlineBrain] generation timed out; returning partial reply');
+  return text;
 }
 
 /** Restores the last model at startup (from the device cache, works offline). */

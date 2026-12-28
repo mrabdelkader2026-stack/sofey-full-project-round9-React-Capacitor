@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Hand, Lightbulb, MessageSquare, Moon, Phone, Smile, Sun, ThumbsUp, User, X } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
 import { clipUrl, posterUrl, useLookId, type Expression } from '../lib/looks';
@@ -58,10 +58,21 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
     window.setTimeout(() => setGestureNote((current) => (current === line ? null : current)), 2800);
   };
 
+  const clipRef = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     if (!open) return;
     const t = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(t);
+    const onVis = () => {
+      const v = clipRef.current;
+      if (!v) return;
+      if (document.hidden) v.pause();
+      else void v.play().catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [open]);
 
   if (!open) return null;
@@ -74,8 +85,9 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
     return (
       <div className="fixed inset-0 z-[85] bg-black" role="dialog" aria-label={`${personaName} ${playing.label}`} onClick={() => setPlaying(null)}>
         {/* Her still covers the whole wait: no black box, no media placeholder, no flicker. */}
-        <img src={playing.poster} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover" />
+        <img src={playing.poster} alt="" aria-hidden="true" width={720} height={1280} decoding="async" className="absolute inset-0 w-full h-full object-cover" />
         <video
+          ref={clipRef}
           key={playing.src}
           src={playing.src}
           poster={playing.poster}
@@ -112,7 +124,7 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
       onClick={onClose}
     >
       <div className="relative w-full flex items-start justify-between">
-        <div className="pt-6 pl-2">
+        <div className="pt-6 ps-2">
           <p className="font-display text-5xl font-light tracking-tight tabular-nums">{time}</p>
           <p className={`mt-1 text-sm ${night ? 'text-[#c9a57a]' : 'text-[#9a6a35]'}`}>{date}</p>
           {nextUp && (
@@ -139,6 +151,9 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
             <img
               src={avatarSrc}
               alt={personaName}
+              width={416}
+              height={416}
+              decoding="async"
               className="w-52 h-52 rounded-full object-cover object-top border-[3px] border-amber-400 shadow-[0_0_28px_rgba(246,168,71,0.55)]"
               style={night ? { filter: 'brightness(0.85) sepia(0.12)' } : undefined}
             />
@@ -160,7 +175,7 @@ export const AmbientMode: React.FC<AmbientModeProps> = ({
             {gestureNote}
           </p>
         )}
-        <div className="mt-5 flex items-center gap-2 overflow-x-auto max-w-full">
+        <div className="sofey-chip-rail mt-5 max-w-full">
           {GESTURES.map(({ key, label, expr, line, Icon }) => (
             <button
               key={key}

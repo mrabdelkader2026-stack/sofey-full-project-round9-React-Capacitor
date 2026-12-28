@@ -87,7 +87,7 @@ describe('OfflineVoiceCall (round-1 loop, real interface)', () => {
     await tts.finish();
     await waitFor(() => expect(listenMock).toHaveBeenCalledWith('ar-EG'));
     await rec.say('hello there');
-    await waitFor(() => expect(props.onAsk).toHaveBeenCalledWith('hello there'));
+    await waitFor(() => expect(props.onAsk).toHaveBeenCalledWith('hello there', expect.any(Function), expect.any(AbortSignal)));
     await waitFor(() => expect(speakMock).toHaveBeenCalledWith('answer to hello there', { language: 'ar-EG' }));
   });
 
@@ -110,24 +110,34 @@ describe('OfflineVoiceCall (round-1 loop, real interface)', () => {
     ]);
   });
 
+  // Silence retries now sleep with backoff (600/1200/2400 ms, capped 4 s)
+  // instead of re-opening the recogniser instantly, so this test runs in
+  // real time and needs a longer budget.
   it('nudges on the third silent turn (counted once, by the loop) and again on the sixth', async () => {
     const rec = recogniser(); const tts = audio();
     mount({ greeting: '' });
     await flush();
     const NUDGE = "I'm still here whenever you want to talk.";
-    for (let i = 0; i < 3; i++) { await rec.say(''); await flush(); }
-    await waitFor(() => expect(speakMock).toHaveBeenCalledWith(NUDGE, { language: 'en-US' }));
+    const silentTurn = async () => {
+      await waitFor(() => expect(rec.waiting()).toBe(1), { timeout: 8000 });
+      await rec.say('');
+      await flush();
+    };
+    await silentTurn();
+    await silentTurn();
+    await silentTurn();
+    await waitFor(() => expect(speakMock).toHaveBeenCalledWith(NUDGE, { language: 'en-US' }), { timeout: 8000 });
     expect(speakMock.mock.calls.filter((c) => c[0] === NUDGE)).toHaveLength(1);
     await tts.finish();
     await flush();
     // Two more silent turns: no second nudge yet.
-    await rec.say(''); await flush();
-    await rec.say(''); await flush();
+    await silentTurn();
+    await silentTurn();
     expect(speakMock.mock.calls.filter((c) => c[0] === NUDGE)).toHaveLength(1);
     // The sixth silent turn nudges again.
-    await rec.say(''); await flush();
-    await waitFor(() => expect(speakMock.mock.calls.filter((c) => c[0] === NUDGE)).toHaveLength(2));
-  });
+    await silentTurn();
+    await waitFor(() => expect(speakMock.mock.calls.filter((c) => c[0] === NUDGE)).toHaveLength(2), { timeout: 8000 });
+  }, 40000);
 
   it('interrupt stops her audio and goes back to listening', async () => {
     const rec = recogniser(); const tts = audio();
@@ -183,7 +193,7 @@ describe('OfflineVoiceCall (round-1 loop, real interface)', () => {
     expect(listenMock.mock.calls.length).toBe(listensBefore);
     expect(rec.waiting()).toBe(1); // the same recogniser turn is still open
     await rec.say('still here');
-    await waitFor(() => expect(props.onAsk).toHaveBeenCalledWith('still here'));
+    await waitFor(() => expect(props.onAsk).toHaveBeenCalledWith('still here', expect.any(Function), expect.any(AbortSignal)));
     fireEvent.click(screen.getByLabelText('Hang up'));
     const transcript = (props.onHangUp as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Array<{ text: string }>;
     expect(transcript[0]!.text).toBe('Good evening, I missed you.');
@@ -297,30 +307,31 @@ describe('OfflineVoiceCall barge-in and call persistence', () => {
       ],
     });
 
-  it('talking over her stops her audio at once and her words become the next turn', async () => {
+  // Voice barge-in is OFF by default (one Android recogniser, shared with
+  // the listening turn): no probe is armed while she speaks, and the tap
+  // is the interrupt. The opt-in probe path is covered in callLoop.test.ts.
+  it('does not arm a voice barge-in probe by default; tap interrupts her', async () => {
     const rec = recogniser();
     const tts = audio();
-    const fire: { onSpeech: ((t: string) => void) | null } = { onSpeech: null };
-    const stopProbe = vi.fn();
-    vi.mocked(startBargeProbe).mockImplementation((opts) => {
-      fire.onSpeech = opts.onSpeech;
-      return { available: true, stop: stopProbe, done: Promise.resolve('') };
-    });
     const { props } = mount();
     await flush();
     await tts.finish();
+    await waitFor(() => expect(rec.waiting()).toBe(1));
     await rec.say('tell me a story');
     await waitFor(() => expect(tts.playing()).toBe(1));
+    expect(startBargeProbe).not.toHaveBeenCalled();
     vi.mocked(stopDeviceSpeech).mockClear();
     await act(async () => {
-      fire.onSpeech!('wait stop');
+      fireEvent.click(screen.getByLabelText('Interrupt her'));
     });
-    expect(stopDeviceSpeech).toHaveBeenCalled(); // no tap, no round trip
+    expect(stopDeviceSpeech).toHaveBeenCalled();
     await act(async () => {
       await tts.finish();
     });
-    await waitFor(() => expect(props.onAsk).toHaveBeenCalledWith('wait stop'));
-    expect(stopProbe).toHaveBeenCalled();
+    // Back to listening after the 400 ms mic settle.
+    await waitFor(() => expect(rec.waiting()).toBe(1), { timeout: 3000 });
+    await rec.say('wait stop');
+    await waitFor(() => expect(props.onAsk).toHaveBeenCalledWith('wait stop', expect.any(Function), expect.any(AbortSignal)));
   });
 
   it('a call that survived a kill comes back paused, with its conversation and no microphone', async () => {
@@ -348,7 +359,7 @@ describe('OfflineVoiceCall barge-in and call persistence', () => {
     await waitFor(() => expect(rec.waiting()).toBe(1));
     expect(speakMock.mock.calls.filter((c) => c[0] === 'Good evening, I missed you.')).toHaveLength(0);
     await rec.say('where were we');
-    await waitFor(() => expect(props.onAsk).toHaveBeenCalledWith('where were we'));
+    await waitFor(() => expect(props.onAsk).toHaveBeenCalledWith('where were we', expect.any(Function), expect.any(AbortSignal)));
     await tts.finish();
     fireEvent.click(screen.getByLabelText('Hang up'));
     const transcript = (props.onHangUp as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Array<{ text: string }>;
@@ -366,10 +377,11 @@ describe('OfflineVoiceCall barge-in and call persistence', () => {
     mount();
     await flush();
     await tts.finish();
+    await waitFor(() => expect(rec.waiting()).toBe(1));
     await rec.say('remember this');
     await waitFor(() => expect(tts.playing()).toBe(1));
     // The write is throttled to at most one every 300 ms, so give the trailing write its moment.
-    await waitFor(() => expect(readCallSession()?.transcript.map((t) => t.text)).toContain('remember this'));
+    await waitFor(() => expect(readCallSession()?.transcript.map((t) => t.text)).toContain('remember this'), { timeout: 3000 });
     expect(readCallSession()?.open).toBe(true);
     expect(readCallSession()?.lang).toBe('en-US');
   });
@@ -391,6 +403,7 @@ describe('OfflineVoiceCall barge-in and call persistence', () => {
     mount();
     await flush();
     await tts.finish();
+    await waitFor(() => expect(rec.waiting()).toBe(1));
     await rec.say('hello');
     await waitFor(() => expect(tts.playing()).toBe(1));
     await act(async () => {

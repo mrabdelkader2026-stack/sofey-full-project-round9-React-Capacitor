@@ -315,7 +315,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-7.25rem)] lg:h-[calc(100vh-7.5rem)] min-h-[520px] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+    <div className="flex flex-col h-full min-h-0 min-w-0 rounded-[var(--sofey-radius-stage)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
       {/* Dev7 header: avatar, name, two engine pills, day/dark switch, then mode chips */}
       <div className="px-4 sm:px-6 pt-3 pb-2.5 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-3">
@@ -360,10 +360,10 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
               aria-label="Dark mode"
               className="shrink-0 relative w-[60px] h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800"
             >
-              <Sun className={`absolute left-2 top-1.5 w-4 h-4 ${darkMode ? 'text-slate-500' : 'text-amber-600'}`} />
-              <Moon className={`absolute right-2 top-1.5 w-4 h-4 ${darkMode ? 'text-amber-400' : 'text-slate-400'}`} />
+              <Sun className={`absolute start-2 top-1.5 w-4 h-4 ${darkMode ? 'text-slate-500' : 'text-amber-600'}`} />
+              <Moon className={`absolute end-2 top-1.5 w-4 h-4 ${darkMode ? 'text-amber-400' : 'text-slate-400'}`} />
               <span
-                className={`absolute top-0.5 w-7 h-7 rounded-full bg-white dark:bg-slate-600 shadow transition-all ${darkMode ? 'left-[30px]' : 'left-0.5'}`}
+                className={`absolute top-0.5 w-7 h-7 rounded-full bg-white dark:bg-slate-600 transition-[inset-inline-start] duration-200 ${darkMode ? 'start-[30px]' : 'start-0.5'}`}
                 aria-hidden="true"
                 style={{ zIndex: 0, opacity: 0.35 }}
               />
@@ -372,7 +372,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
         </div>
 
         <div
-          className="mt-2.5 grid grid-cols-[1fr_1.1fr_1.1fr_0.8fr_1.9fr] gap-0.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800"
+          className="mt-2.5 grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,1.9fr)] gap-0.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800"
           role="group"
           aria-label="Conversation mode"
         >
@@ -410,13 +410,13 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
       </div>
 
       {/* Scrollable Feed - stage 8: soft gradient + her avatar faintly behind the chat */}
-      <div className="relative flex-1 min-h-0 flex flex-col bg-gradient-to-b from-rose-50/50 via-transparent to-indigo-50/40 dark:from-rose-950/25 dark:via-transparent dark:to-indigo-950/20">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
+      <div className="relative flex-1 min-h-0 min-w-0 flex flex-col">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-5 space-y-5">
         {memoryHighlight && (
           <button
             type="button"
             onClick={onOpenMemory}
-            className="w-full min-h-[40px] rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/30 px-4 py-2 text-left text-[11px] text-indigo-700 dark:text-indigo-300 flex items-center gap-2"
+            className="w-full min-h-[40px] rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/30 px-4 py-2 text-start text-[11px] text-indigo-700 dark:text-indigo-300 flex items-center gap-2"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span dir="auto" className="truncate">
@@ -439,6 +439,13 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
           </div>
         )}
 
+        {messages.length === 0 && (
+          <div className="mx-auto max-w-sm text-center py-10">
+            <p className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">أهلاً بيك</p>
+            <p dir="rtl" lang="ar" className="sofey-caption-ar mt-2 text-sm text-slate-600 dark:text-slate-300">أنا هنا معاك، حتى من غير إنترنت. كلّمني أو ابعت رسالة.</p>
+            <p className="sofey-gloss mt-1 text-xs">I'm here with you, even offline. Call me or send a message.</p>
+          </div>
+        )}
         {messages.map((msg) => {
           const isUser = msg.role === 'user';
           const isPlaying = playingMessageId === msg.id;
@@ -449,13 +456,13 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
               className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed ${
+                className={`min-w-0 max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed ${
                   isUser
                     ? 'bg-indigo-600 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800/90 text-slate-900 dark:text-slate-100'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700'
                 }`}
               >
-                <p dir="auto" className="whitespace-pre-wrap break-words text-start">{msg.text}</p>
+                <p dir="auto" className="sofey-caption-ar whitespace-pre-wrap break-words text-start">{msg.text}</p>
 
                 {msg.actionSummaries && msg.actionSummaries.length > 0 && (
                   <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/80 space-y-1 text-xs text-slate-600 dark:text-slate-300">
@@ -525,7 +532,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
               </div>
 
               <div className="mt-1.5 flex items-center gap-3 px-1 text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-mono tabular-nums">{msg.timestamp}</span>
+                <bdi dir="ltr" className="sofey-ltr">{msg.timestamp}</bdi>
                 {!isUser && (
                   <button
                     type="button"
@@ -606,7 +613,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                       type="button"
                       disabled={Boolean(selectedTriviaOption)}
                       onClick={() => setSelectedTriviaOption(opt)}
-                      className={`min-h-[44px] px-3.5 py-2.5 rounded-xl border text-left text-sm font-medium transition-colors ${style}`}
+                      className={`min-h-[44px] px-3.5 py-2.5 rounded-xl border text-start text-sm font-medium transition-colors ${style}`}
                     >
                       {opt}
                     </button>
@@ -645,7 +652,8 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
         )}
 
         {(sending || activityLoading || transcribing) && (
-          <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 px-1">
+          <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 px-1" role="status">
+            <span className="sofey-state-live w-2 h-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
             <span>
               {transcribing
                 ? 'Transcribing voice command...'
@@ -662,7 +670,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
       <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/90 px-4 sm:px-6 py-3 space-y-2.5">
         {approval && (
           <div
-            className="rounded-2xl border border-amber-400/70 bg-white dark:bg-slate-900 p-3.5 shadow-sm"
+            className="rounded-2xl border border-amber-400/70 bg-white dark:bg-slate-900 p-3.5"
             role="group"
             aria-label="Needs your OK"
           >
@@ -751,7 +759,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
         {!messages.some((m) => m.role === 'user') && (
           <div>
             <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">Suggested Activities</p>
-            <div className="flex items-center gap-2 overflow-x-auto pb-0.5 pr-6" style={{ WebkitMaskImage: 'linear-gradient(to right, #000 86%, transparent)', maskImage: 'linear-gradient(to right, #000 86%, transparent)', scrollbarWidth: 'none' }}>
+            <div className="sofey-chip-rail items-center">
               <button
                 type="button"
                 onClick={onOpenMultiVoice}
@@ -781,7 +789,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                 </button>
               ))}
             </div>
-            <div className="mt-2 flex items-center gap-2 overflow-x-auto pb-0.5 pr-6" style={{ WebkitMaskImage: 'linear-gradient(to right, #000 86%, transparent)', maskImage: 'linear-gradient(to right, #000 86%, transparent)', scrollbarWidth: 'none' }}>
+            <div className="sofey-chip-rail mt-2 items-center">
               {QUICK_PROMPTS.filter((q) => online || !/weather|news/i.test(q)).map((prompt) => (
                 <button
                   key={prompt}
@@ -802,7 +810,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
             {attachments.map((f, i) => (
               <span
                 key={`${f.name}-${i}`}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 pl-2.5 pr-1 py-1 text-xs"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 ps-2.5 pe-1 py-1 text-xs"
               >
                 {f.type.startsWith('image/') ? (
                   <ImageIcon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
@@ -810,7 +818,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                   <FileText className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                 )}
                 <span className="max-w-[140px] truncate">{f.name}</span>
-                <span className="text-slate-400 shrink-0">{fmtSize(f.size)}</span>
+                <bdi dir="ltr" className="sofey-ltr text-slate-400 shrink-0">{fmtSize(f.size)}</bdi>
                 <button
                   type="button"
                   aria-label={`Remove ${f.name}`}
@@ -832,7 +840,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
         <form onSubmit={handleSubmit} className="flex items-center gap-2">
           <label
             aria-label="Attach a file"
-            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors shrink-0 cursor-pointer"
+            className="sofey-press min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0 cursor-pointer"
           >
             <Paperclip className="w-5 h-5" />
             <input
@@ -852,7 +860,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
             onClick={toggleRecording}
             disabled={sending || transcribing}
             aria-label={recording ? 'Stop voice recording' : 'Start voice command'}
-            className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors shrink-0 ${
+            className={`sofey-press min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center shrink-0 ${
               recording
                 ? 'bg-rose-600 text-white hover:bg-rose-700'
                 : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
@@ -872,14 +880,14 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                 : `Message ${profile.name}...`
             }
             disabled={sending || transcribing}
-            className="flex-1 min-w-0 min-h-[44px] px-4 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="flex-1 min-w-0 min-h-[48px] px-4 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
           />
 
           <button
             type="submit"
             disabled={!input.trim() || sending || transcribing}
             aria-label="Send message"
-            className="min-h-[44px] px-4 py-2.5 rounded-xl shrink-0 bg-amber-500 hover:bg-amber-400 text-[#1E1815] text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="sofey-press min-h-[48px] min-w-[48px] px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1E1815] text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <Send className="w-4 h-4" />
             <span className="hidden sm:inline">Send</span>

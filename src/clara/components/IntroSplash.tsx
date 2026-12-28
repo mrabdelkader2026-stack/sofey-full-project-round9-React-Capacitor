@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { introEnabled } from '../lib/looks';
 
 let shownThisLaunch = false;
@@ -10,7 +10,20 @@ let shownThisLaunch = false;
 export const IntroSplash: React.FC<{ name: string; avatarSrc?: string | null; onDone?: () => void }> = ({ name, avatarSrc, onDone }) => {
   const [show, setShow] = useState(() => !shownThisLaunch && introEnabled());
   const [leaving, setLeaving] = useState(false);
-  const [videoFailed, setVideoFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const onVis = () => {
+      const v = videoRef.current;
+      if (!v) return;
+      if (document.hidden) v.pause();
+      else void v.play().catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
   const base = import.meta.env.BASE_URL;
 
   useEffect(() => {
@@ -33,6 +46,7 @@ export const IntroSplash: React.FC<{ name: string; avatarSrc?: string | null; on
     >
       {!videoFailed ? (
         <video
+          ref={videoRef}
           src={`${base}brand/intro-sofey.mp4`}
           poster={`${base}brand/intro-sofey-poster.jpg`}
           autoPlay
@@ -45,12 +59,12 @@ export const IntroSplash: React.FC<{ name: string; avatarSrc?: string | null; on
         />
       ) : (
         <>
-          <img src={still} alt="" className="absolute inset-0 w-full h-full object-cover object-[50%_20%] sofey-breathe" />
+          <img src={still} alt="" width={720} height={1280} decoding="async" className="absolute inset-0 w-full h-full object-cover object-[50%_20%] sofey-breathe" />
           <div className="absolute inset-0 sofey-glow bg-[radial-gradient(ellipse_at_50%_35%,rgba(255,200,120,0.35),transparent_60%)]" />
         </>
       )}
       <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-black/25" />
-      <div className="absolute inset-x-0 bottom-0 p-8 pb-14 text-center text-white">
+      <div className="absolute inset-x-0 bottom-0 p-8 pb-[max(56px,env(safe-area-inset-bottom))] text-center text-white">
         <p className="font-display text-5xl font-bold tracking-tight drop-shadow-lg">{name}</p>
         <p className="mt-2 text-base text-amber-100/95">Your AI companion</p>
         <p className="mt-6 text-sm text-white/80">Tap to start</p>

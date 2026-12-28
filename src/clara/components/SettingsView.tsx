@@ -40,11 +40,11 @@ const MODES: Array<{ id: EngineRouting; label: string }> = [
 const section = 'rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 min-w-0';
 const h3 = 'font-display text-sm font-bold text-slate-900 dark:text-slate-100 mb-2';
 const row =
-  'w-full min-h-[52px] flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-left';
+  'w-full min-h-[52px] flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-start';
 const icon =
   'w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 grid place-items-center shrink-0';
 const tileBase =
-  'min-h-[92px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 text-left flex flex-col gap-1 min-w-0';
+  'min-h-[92px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 text-start flex flex-col gap-1 min-w-0';
 const pill = 'mt-auto self-start text-[10px] font-semibold rounded-full px-2 py-0.5';
 const onPill = `${pill} bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300`;
 const offPill = `${pill} bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400`;
@@ -80,9 +80,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <h2 className="font-display text-xl font-bold">Settings &amp; Engine</h2>
 
       {/* Connectors: four tiles, two per row, dashed "add" tile last. */}
-      <section aria-label="Connectors" className="space-y-2">
+      <section aria-label="Connectors" className="sofey-cv space-y-2">
         <h3 className={h3}>Connectors</h3>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2">
           <button type="button" onClick={() => onNavigate('google')} className={tileBase}>
             <span className="flex items-center gap-1.5 text-sm font-semibold"><Mail className="w-4 h-4 text-amber-600 shrink-0" /> Email &amp; Calendar</span>
             <span className="text-[11px] text-slate-500 dark:text-slate-400">Sync daily schedule &amp; summaries</span>
@@ -123,9 +123,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* AI model and connection mode: segmented control, then the board's two cards. */}
-      <section aria-label="AI model and connection mode" className="space-y-2">
+      <section aria-label="AI model and connection mode" className="sofey-cv space-y-2">
         <h3 className={h3}>AI Model &amp; Connection Mode</h3>
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 dark:bg-slate-950 p-1" role="group" aria-label="Connection mode">
+        <div className="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-1 rounded-xl bg-slate-100 dark:bg-slate-950 p-1" role="group" aria-label="Connection mode">
           {MODES.map((m) => (
             <button
               key={m.id}
@@ -140,7 +140,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400">{ROUTING_HELP[routing]} Now: {engineLabel}.</p>
         {aiSlot}
-        <div className="space-y-2">
+        <div className="sofey-cv space-y-2">
           <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">Online AI Provider</p>
           <GeminiKeyCard />
         </div>
@@ -155,7 +155,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* Voice and loudness: boost segments, then the phone voice controls. */}
-      <section aria-label="Voice and loudness" className="space-y-2">
+      <section aria-label="Voice and loudness" className="sofey-cv space-y-2">
         <h3 className={h3}>Voice &amp; Loudness</h3>
         <VoiceLoudnessCard />
         <label className="flex items-center gap-3 min-h-[52px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2">
@@ -189,7 +189,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* Learning and memory */}
-      <section aria-label="Learning and memory" className="space-y-2">
+      <section aria-label="Learning and memory" className="sofey-cv space-y-2">
         <h3 className={h3}>Learning &amp; Memory</h3>
         <label className="flex items-center gap-3 min-h-[52px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2">
           <span className="min-w-0 flex-1">
@@ -199,7 +199,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <input type="checkbox" checked={!!profile.learningEnabled} onChange={(e) => onUpdateProfile({ learningEnabled: e.target.checked })} className={toggle} />
         </label>
         {learningSlot}
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-2">
           <button type="button" className={`${row} justify-center`} onClick={() => onNavigate('memory')}>
             <span className="text-sm font-semibold">Edit memories</span>
           </button>
@@ -228,7 +228,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="mt-2 flex items-end gap-2">
           <label className="min-w-0 flex-1">
             <span className="block text-xs text-slate-500 dark:text-slate-400">Our story: milestones, photos, anniversaries</span>
-            <button type="button" onClick={() => onNavigate('partner')} className={`mt-1 ${field} text-left`}>
+            <button type="button" onClick={() => onNavigate('partner')} className={`mt-1 ${field} text-start`}>
               Open our story
             </button>
           </label>
@@ -243,7 +243,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* Hands-free and extras stay reachable, below the board's sections. */}
-      <section aria-label="Hands-free and extras" className="space-y-2">
+      <section aria-label="Hands-free and extras" className="sofey-cv space-y-2">
         <h3 className={h3}>Hands-free &amp; Extras</h3>
         {extrasSlot}
         <button type="button" className={row} onClick={onOpenHome}>
@@ -254,7 +254,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </span>
           <ChevronRight className="w-4 h-4 text-slate-400" />
         </button>
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 dark:bg-slate-950 p-1">
+        <div className="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-1 rounded-xl bg-slate-100 dark:bg-slate-950 p-1">
           {AUTONOMY_MODES.map((m) => (
             <div
               key={m.id}

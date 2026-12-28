@@ -117,6 +117,9 @@ export const LivePortrait: React.FC<Props> = ({ src, name, speaking, mood, size 
           <img
             src={photo}
             alt={`${name} portrait`}
+            width={720}
+            height={960}
+            decoding="async"
             className="clara-breathe absolute inset-0 w-full h-full object-cover"
             referrerPolicy="no-referrer"
           />
@@ -133,14 +136,14 @@ export const LivePortrait: React.FC<Props> = ({ src, name, speaking, mood, size 
         />}
         {part === 'night' && <div className="absolute inset-0 pointer-events-none clara-stars" />}
         {speaking && (
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-end gap-1 h-6 px-3 py-1 rounded-full bg-black/35 backdrop-blur">
+          <div className="absolute bottom-3 start-1/2 -translate-x-1/2 rtl:translate-x-1/2 flex items-end gap-1 h-6 px-3 py-1 rounded-full bg-black/60">
             {[0, 1, 2, 3, 4].map((i) => (
               <span key={i} className="clara-bar w-1 rounded-full bg-white" style={{ animationDelay: `${i * 0.11}s` }} />
             ))}
           </div>
         )}
         {size === 'lg' && (
-          <div className="absolute top-3 left-3 text-[11px] px-2 py-0.5 rounded-full bg-black/35 text-white backdrop-blur capitalize">
+          <div className="absolute top-3 start-3 text-[11px] px-2 py-0.5 rounded-full bg-black/60 text-white capitalize">
             {part} · {video ? EXPRESSION_LABEL[expression] : mood}
           </div>
         )}
@@ -160,7 +163,7 @@ export const LivePortrait: React.FC<Props> = ({ src, name, speaking, mood, size 
                     className={`relative w-full aspect-square rounded-xl overflow-hidden border ${p === part ? 'border-rose-500' : 'border-slate-200 dark:border-slate-700'} bg-gradient-to-br ${SCENES[p]} grid place-items-center`}
                     aria-label={`Choose ${p} photo`}
                   >
-                    {outfits[p] ? <img src={outfits[p]} alt="" className="absolute inset-0 w-full h-full object-cover" /> : <ImagePlus className="w-4 h-4 text-slate-700" />}
+                    {outfits[p] ? <img src={outfits[p]} alt="" width={240} height={240} loading="lazy" decoding="async" className="absolute inset-0 w-full h-full object-cover" /> : <ImagePlus className="w-4 h-4 text-slate-700" />}
                   </button>
                   <span className="inline-flex items-center gap-0.5">
                     {p}

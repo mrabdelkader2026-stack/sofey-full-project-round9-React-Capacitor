@@ -62,6 +62,9 @@ export const AvatarPortrait: React.FC<AvatarPortraitProps> = ({
     <img
       src={src}
       alt={`${name} avatar portrait`}
+      width={512}
+      height={512}
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={`${sizeClass} ${roundedClass} object-cover shrink-0 border border-slate-200 dark:border-slate-800`}

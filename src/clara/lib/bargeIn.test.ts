@@ -1,4 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const platform = vi.hoisted(() => ({
+  native: false,
+  handles: [] as Array<{ remove: ReturnType<typeof vi.fn> }>,
+  start: vi.fn(async () => ({ matches: [] as string[] })),
+  stop: vi.fn(async () => undefined),
+}));
+
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { isNativePlatform: () => platform.native },
+}));
+vi.mock('@capacitor-community/speech-recognition', () => ({
+  SpeechRecognition: {
+    addListener: vi.fn(async () => {
+      const handle = { remove: vi.fn(async () => undefined) };
+      platform.handles.push(handle);
+      return handle;
+    }),
+    start: platform.start,
+    stop: platform.stop,
+  },
+}));
 import { DUCK_VOLUME, isDucked, resetAudioFocus, speechVolume } from './audioFocus';
 import { isLikelyEcho, startBargeProbe, type BargeDeps, type BargeHandlers, type BargeSession } from './bargeIn';
 
@@ -118,5 +140,25 @@ describe('echo guard', () => {
     expect(isLikelyEcho('', 'anything')).toBe(false);
     expect(isLikelyEcho('hello', '')).toBe(false);
     expect(isLikelyEcho('hi', 'hi there')).toBe(false); // too short to judge: let the user through
+  });
+});
+
+
+describe('native listener cleanup', () => {
+  it('actually removes both plugin listener handles on stop (no leak per turn)', async () => {
+    platform.native = true;
+    platform.handles.length = 0;
+    try {
+      const probe = startBargeProbe({ lang: 'ar-EG', onSpeech: () => {} });
+      expect(platform.handles).toHaveLength(2);
+      probe.stop();
+      // remove() is called on the resolved handles, asynchronously.
+      await Promise.resolve();
+      await Promise.resolve();
+      for (const h of platform.handles) expect(h.remove).toHaveBeenCalledTimes(1);
+      expect(platform.stop).toHaveBeenCalled();
+    } finally {
+      platform.native = false;
+    }
   });
 });

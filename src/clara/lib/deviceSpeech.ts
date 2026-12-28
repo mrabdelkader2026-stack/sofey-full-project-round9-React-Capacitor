@@ -57,6 +57,42 @@ export interface DeviceVoice {
   name: string;
   lang: string;
   female: boolean;
+  /** True when the voice runs on-device (no network needed to speak). */
+  local: boolean;
+}
+
+/**
+ * Is this voice local/offline? Web voices expose `localService`; Android
+ * TTS voice names carry the hint instead ("…-network" voices stream from
+ * Google's servers and would break the offline promise).
+ */
+export function isLocalVoice(v: { name?: string; voiceURI?: string; localService?: boolean }): boolean {
+  if (typeof v.localService === 'boolean') return v.localService;
+  const tag = `${v.name || ''} ${v.voiceURI || ''}`.toLowerCase();
+  if (/network|online|cloud/.test(tag)) return false;
+  return true; // Android's bundled voices are local unless named otherwise
+}
+
+/**
+ * Supported-voice list, cached for the session: re-listing on every spoken
+ * chunk (the old behaviour) is a plugin round-trip per clause.
+ */
+let nativeVoiceCache: Promise<Array<{ voiceURI: string; name: string; lang: string }>> | null = null;
+function getNativeVoices() {
+  if (!nativeVoiceCache) {
+    nativeVoiceCache = TextToSpeech.getSupportedVoices()
+      .then((r) => r.voices as Array<{ voiceURI: string; name: string; lang: string }>)
+      .catch(() => {
+        nativeVoiceCache = null; // a failed listing may succeed later
+        return [];
+      });
+  }
+  return nativeVoiceCache;
+}
+
+/** Drop the cached voice list (e.g. after installing a voice pack). */
+export function clearDeviceVoiceCache() {
+  nativeVoiceCache = null;
 }
 const FEMALE_HINT =
   /female|woman|samantha|zira|aria|jenny|susan|karen|moira|tessa|victoria|fiona|serena|allison|ava|joanna|salli|kendra|kimberly|emma|amy|libby|sonia|natasha|clara|sara|#female|-x-(?:sfg|tpf|iol|iob|tpc)|-f\d|_f\d/i;
@@ -65,11 +101,7 @@ const FEMALE_HINT =
 export async function listDeviceVoices(language = navigator.language || 'en-US', all = false): Promise<DeviceVoice[]> {
   let raw: Array<{ voiceURI: string; name: string; lang: string }> = [];
   if (Capacitor.isNativePlatform()) {
-    try {
-      raw = (await TextToSpeech.getSupportedVoices()).voices;
-    } catch {
-      raw = [];
-    }
+    raw = await getNativeVoices();
   } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     raw = window.speechSynthesis.getVoices();
     if (!raw.length) {
@@ -82,9 +114,15 @@ export async function listDeviceVoices(language = navigator.language || 'en-US',
   }
   const lang = language.slice(0, 2).toLowerCase();
   return raw
-    .map((v) => ({ voiceURI: v.voiceURI, name: v.name, lang: v.lang, female: FEMALE_HINT.test(`${v.name} ${v.voiceURI}`) }))
+    .map((v) => ({
+      voiceURI: v.voiceURI,
+      name: v.name,
+      lang: v.lang,
+      female: FEMALE_HINT.test(`${v.name} ${v.voiceURI}`),
+      local: isLocalVoice(v as any),
+    }))
     .filter((v) => all || v.lang.toLowerCase().startsWith(lang))
-    .sort((a, b) => Number(b.female) - Number(a.female));
+    .sort((a, b) => Number(b.local) - Number(a.local) || Number(b.female) - Number(a.female));
 }
 
 /** 'ar' when the text is mostly Arabic script, otherwise 'en'. */
@@ -94,17 +132,23 @@ export function detectSpeechLang(text: string): 'ar' | 'en' {
   return ar > latin ? 'ar' : 'en';
 }
 
-/** The one voice used per language: best female/local voice of that language the phone has. */
+/**
+ * The one voice used per language. Offline first: a local voice always
+ * beats a network voice (a network voice breaks the offline promise);
+ * within local voices, Egyptian Arabic (ar-EG) beats other Arabic, and
+ * female-sounding beats the rest.
+ */
 export function pickVoiceForLang<T extends { voiceURI: string; name: string; lang: string; localService?: boolean }>(
   lang: 'ar' | 'en',
   voices: T[]
 ): T | undefined {
   const inLang = voices.filter((v) => (v.lang || '').toLowerCase().replace('_', '-').startsWith(lang));
-  return (
-    inLang.find((v) => FEMALE_HINT.test(`${v.name} ${v.voiceURI}`)) ||
-    inLang.find((v) => v.localService) ||
-    inLang[0]
-  );
+  const preferredLocale = lang === 'ar' ? 'ar-eg' : 'en-us';
+  const score = (v: T) =>
+    (isLocalVoice(v) ? 4 : 0) +
+    ((v.lang || '').toLowerCase().replace('_', '-') === preferredLocale ? 2 : 0) +
+    (FEMALE_HINT.test(`${v.name} ${v.voiceURI}`) ? 1 : 0);
+  return [...inLang].sort((a, b) => score(b) - score(a))[0];
 }
 
 export function deviceSpeechAvailable(): boolean {
@@ -116,9 +160,14 @@ function chunks(text: string, max = 3500): string[] {
   const out: string[] = [];
   let rest = text.trim();
   while (rest.length > max) {
-    const cut = Math.max(rest.lastIndexOf('. ', max), rest.lastIndexOf(' ', max));
-    out.push(rest.slice(0, cut > 0 ? cut + 1 : max));
-    rest = rest.slice(cut > 0 ? cut + 1 : max).trim();
+    let cut = Math.max(rest.lastIndexOf('. ', max), rest.lastIndexOf(' ', max));
+    if (cut <= 0) {
+      // Never mid-word: run to the next space after the limit instead.
+      const next = rest.indexOf(' ', max);
+      cut = next > 0 ? next : rest.length;
+    }
+    out.push(rest.slice(0, cut + 1));
+    rest = rest.slice(cut + 1).trim();
   }
   if (rest) out.push(rest);
   return out;
@@ -133,7 +182,7 @@ export async function speakOnDevice(rawText: string, opts: { rate?: number; pitc
   // One Sofey voice: Arabic or English, picked by the language of the text (or the language asked for).
   const lang2: 'ar' | 'en' =
     opts.language && /^(ar|en)/i.test(opts.language) ? (opts.language.slice(0, 2).toLowerCase() as 'ar' | 'en') : detectSpeechLang(text);
-  const speechLang = opts.language && opts.language.toLowerCase().startsWith(lang2) ? opts.language : lang2 === 'ar' ? 'ar-SA' : 'en-US';
+  const speechLang = opts.language && opts.language.toLowerCase().startsWith(lang2) ? opts.language : lang2 === 'ar' ? 'ar-EG' : 'en-US';
   const rate = opts.rate ?? prefs.rate;
   const pitch = opts.pitch ?? prefs.pitch;
   if (Capacitor.isNativePlatform()) {
@@ -144,7 +193,7 @@ export async function speakOnDevice(rawText: string, opts: { rate?: number; pitc
     if (await speakNative(text, { lang: lang2, speed: opts.rate, isCurrent: () => token === speakingToken })) return;
     let voice: number | undefined;
     try {
-      const list = (await TextToSpeech.getSupportedVoices()).voices;
+      const list = await getNativeVoices();
       const chosen = pickVoiceForLang(lang2, list as any[]);
       if (chosen) {
         const idx = list.findIndex((v) => v.voiceURI === chosen.voiceURI);

@@ -26,6 +26,21 @@ import { voiceFromCall } from '../lib/voicePhase';
 import type { LiveTranscriptEntry } from '../types';
 
 type Phase = 'starting' | 'listening' | 'thinking' | 'speaking' | 'error';
+
+/** Isolated 1s timer leaf: ticking re-renders only this span, not the call screen. */
+const CallTimer: React.FC<{ startedAt: number; running: boolean }> = ({ startedAt, running }) => {
+  const [elapsed, setElapsed] = useState(() => Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+  useEffect(() => {
+    setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    if (!running) return;
+    const t = window.setInterval(() => {
+      if (!document.hidden) setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [startedAt, running]);
+  const label = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
+  return <bdi dir="ltr" className="sofey-ltr">{label}</bdi>;
+};
 const LABEL: Record<Phase, string> = {
   starting: 'Connecting…',
   listening: 'Listening…',
@@ -75,7 +90,7 @@ export const OfflineVoiceCall: React.FC<{
   avatarSrc: string | null;
   originalPortrait?: boolean;
   greeting: string;
-  onAsk: (text: string) => Promise<string | undefined>;
+  onAsk: (text: string, onToken?: (soFar: string) => void, signal?: AbortSignal) => Promise<string | undefined>;
   onHangUp: (transcript: LiveTranscriptEntry[]) => void;
 }> = ({ open, name, avatarSrc, originalPortrait, greeting, onAsk, onHangUp }) => {
   const [phase, setPhase] = useState<Phase>('starting');
@@ -98,6 +113,8 @@ export const OfflineVoiceCall: React.FC<{
   hangUpRef.current = onHangUp;
 
   const loopRef = useRef<CallLoopHandle | null>(null);
+  const haloRef = useRef<HTMLDivElement | null>(null);
+  const captionRef = useRef<HTMLDivElement | null>(null);
   // The greeting is frozen when the call opens. App.tsx builds it inline, so a
   // parent re-render with a different string must not restart the call.
   const greetingRef = useRef(greeting);
@@ -105,7 +122,6 @@ export const OfflineVoiceCall: React.FC<{
   // It only forces a restart: the greeting is gated by greetedRef below, so restarting never
   // repeats it. Do not "clean this up" by dropping it from the effect deps (StrictMode bug).
   const [attempt, setAttempt] = useState(0);
-  const [elapsed, setElapsed] = useState(0);
   const [sheetOpen, setSheetOpen] = useState(false);
 
   // True once this open cycle has started its first loop (and so spoken the greeting).
@@ -130,7 +146,7 @@ export const OfflineVoiceCall: React.FC<{
 
   /* ---------------- barge-in + timing status (shown in the call sheet) ---------------- */
 
-  const [bargeState, setBargeState] = useState<'unknown' | 'on' | 'tap-only'>('unknown');
+  const [bargeState, setBargeState] = useState<'unknown' | 'on' | 'tap-only'>('tap-only');
   const [timingOn, setTimingOn] = useState(() => timingEnabled());
   const [timingLine, setTimingLine] = useState(() => describeTiming());
   const [timingPath, setTimingPath] = useState<string | null>(null);
@@ -147,7 +163,6 @@ export const OfflineVoiceCall: React.FC<{
       restoredInit.current = null;
       sessionIdRef.current = newCallId();
       startedAtRef.current = Date.now();
-      setElapsed(0);
       return;
     }
     greetingRef.current = greeting;
@@ -204,7 +219,6 @@ export const OfflineVoiceCall: React.FC<{
         if (lastHer) setLastSaid(lastHer.text);
         setMuted(Boolean(s.muted));
         startedAtRef.current = s.startedAt;
-        setElapsed(Math.max(0, Math.floor((Date.now() - s.startedAt) / 1000)));
       }
       return;
     }
@@ -213,6 +227,8 @@ export const OfflineVoiceCall: React.FC<{
     let parked = false;
     // Set by the loop's own silence count (see onSilence below); spoken before the next listen.
     let nudgePending = false;
+    let partialCaption = '';
+    let partialTimer: number | null = null;
     const FALLBACK = "Sorry, I didn't catch that. Say it again?";
     const NUDGE = "I'm still here whenever you want to talk.";
     const remember = (role: 'user' | 'assistant', text: string) => {
@@ -251,9 +267,10 @@ export const OfflineVoiceCall: React.FC<{
       loopRef.current = runCallLoop({
         lang: languageRef.current,
         opening,
-        // Barge-in on: the probe below reports partial words, so talking over her
-        // stops her without waiting for a final transcript or for the brain.
-        bargeIn: true,
+        // Barge-in OFF by default: Android has one recogniser, and a partial-
+        // results probe sharing it with listenOnce churns ERROR_CLIENT/BUSY.
+        // Tap-to-interrupt (dock button) is the default; probe stays opt-in.
+        bargeIn: false,
         bargeProbe: ({ onSpeech, onUnavailable }) => {
           const probe = startBargeProbe({
             lang: languageRef.current,
@@ -281,6 +298,8 @@ export const OfflineVoiceCall: React.FC<{
             remember('assistant', NUDGE);
             setSpeaking(true);
             try { await speakChunk(NUDGE); } finally { setSpeaking(false); }
+            // Same 400 ms settle as the loop: never open the mic on the nudge tail.
+            await sleep(400);
             if (!alive.current) return '';
           }
           if (!parked) {
@@ -300,10 +319,13 @@ export const OfflineVoiceCall: React.FC<{
         onSilence: (consecutive) => {
           if (consecutive % 3 === 0) nudgePending = true;
         },
-        ask: async (text) => {
+        ask: async (text, onToken, signal) => {
           try {
-            return (await askRef.current(text)) || FALLBACK;
-          } catch {
+            return (await askRef.current(text, onToken, signal)) || FALLBACK;
+          } catch (e) {
+            // Interrupt/hang-up aborts generation: propagate so the loop
+            // discards queued clauses instead of speaking the fallback.
+            if ((e as Error)?.name === 'AbortError') throw e;
             return FALLBACK;
           }
         },
@@ -330,7 +352,20 @@ export const OfflineVoiceCall: React.FC<{
           setLastHeard(text);
           remember('user', text);
         },
+        onReplyPartial: (soFar) => {
+          // Streamed GGUF caption, batched to ~55 ms so token rate never
+          // re-renders the call screen per token.
+          partialCaption = soFar;
+          if (partialTimer === null) {
+            partialTimer = window.setTimeout(() => {
+              partialTimer = null;
+              if (alive.current) setLastSaid(partialCaption);
+            }, 55);
+          }
+        },
         onReply: (text) => {
+          if (partialTimer !== null) { window.clearTimeout(partialTimer); partialTimer = null; }
+          partialCaption = '';
           setLastSaid(text);
           remember('assistant', text);
         },
@@ -339,6 +374,10 @@ export const OfflineVoiceCall: React.FC<{
     queueMicrotask(start);
     return () => {
       cancelled = true;
+      if (partialTimer !== null) { window.clearTimeout(partialTimer); partialTimer = null; }
+      // Hang-up mid-reply: keep what she had already said in the transcript.
+      if (partialCaption.trim()) remember('assistant', partialCaption);
+      partialCaption = '';
       releaseHold();
       alive.current = false;
       loopRef.current?.stop();
@@ -360,12 +399,42 @@ export const OfflineVoiceCall: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [muted, open]);
 
+  // Halo: rAF only while listening/speaking and visible; writes a CSS var,
+  // never React state. Idle/hidden/reduced-motion = static ring, zero rAF.
   useEffect(() => {
-    if (!open) return;
-    setElapsed((e) => (e > 0 ? e : Math.max(0, Math.floor((Date.now() - startedAtRef.current) / 1000))));
-    const t = window.setInterval(() => setElapsed((e) => e + 1), 1000);
-    return () => window.clearInterval(t);
-  }, [open]);
+    const el = haloRef.current;
+    const live = open && !resumePending && (phase === 'listening' || phase === 'speaking');
+    if (!el) return;
+    if (!live || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.style.setProperty('--halo', phase === 'speaking' ? '0.55' : '0.15');
+      return;
+    }
+    let raf = 0;
+    let stopped = false;
+    const tick = (t: number) => {
+      if (stopped) return;
+      const v = 0.5 + 0.5 * Math.sin(t / (phase === 'speaking' ? 420 : 900));
+      el.style.setProperty('--halo', v.toFixed(3));
+      raf = window.requestAnimationFrame(tick);
+    };
+    const onVis = () => {
+      window.cancelAnimationFrame(raf);
+      if (!document.hidden && !stopped) raf = window.requestAnimationFrame(tick);
+    };
+    if (!document.hidden) raf = window.requestAnimationFrame(tick);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      stopped = true;
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [open, phase, resumePending]);
+
+  // Keep the newest caption line in view inside its capped slot.
+  useEffect(() => {
+    const el = captionRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [lastHeard, lastSaid, phase]);
 
   if (!open) return null;
 
@@ -413,13 +482,10 @@ export const OfflineVoiceCall: React.FC<{
     setTimingLine(describeTiming());
   };
 
-  const timer = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
   const stateLabel = paused ? 'Paused' : muted ? 'Muted' : phase === 'listening' ? 'Listening' : phase === 'speaking' ? 'Speaking' : phase === 'thinking' ? 'Thinking' : phase === 'error' ? 'Issue' : 'Connecting';
-  const stateColor = paused ? '#94a3b8' : phase === 'error' ? '#f43f5e' : muted ? '#94a3b8' : phase === 'speaking' ? '#22d3ee' : phase === 'thinking' ? '#fbbf24' : '#34d399';
-  const warm = paused || phase !== 'speaking';
-  const ringA = warm ? '#ff8a7a' : '#5eead4';
-  const ringB = warm ? '#ffc58a' : '#f5d77a';
-  const glow = warm ? 'rgba(255,140,110,0.22)' : 'rgba(80,220,210,0.22)';
+  const stateColor = phase === 'error' ? '#E5484D' : paused || muted ? '#A89B8E' : phase === 'thinking' ? '#C9BBA9' : '#E2923E';
+  const ringA = '#E2923E';
+  const ringB = '#FFBF70';
   // Single-language captions: the most recent line, whoever said it.
   const showHer = phase === 'speaking' || !lastHeard;
   const capText = showHer ? lastSaid : lastHeard;
@@ -434,158 +500,156 @@ export const OfflineVoiceCall: React.FC<{
   };
   const enOn = callLanguage.startsWith('en');
   const arOn = callLanguage.startsWith('ar');
-  const dockBtn = 'w-12 h-12 rounded-full grid place-items-center border border-white/10 bg-white/10 text-white active:scale-95 transition';
+  const dockBtn = 'sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center border border-[#3A2E24] bg-[#261F1A] text-[#F5EFE8]';
   const restoredLines = restored ? restored.transcript.slice(-4) : [];
 
   return (
-    <div className="fixed inset-0 z-[70] text-slate-100 overflow-hidden" style={{ background: '#0B0A10' }} role="dialog" aria-label={`Voice call with ${name}`}>
-      <div className="absolute inset-x-0 top-0 h-[80%] pointer-events-none" aria-hidden="true">
-        <div className="absolute inset-0" style={{ background: `radial-gradient(ellipse at 50% 40%, ${glow} 0%, transparent 62%)` }} />
-        <div className={`absolute inset-x-0 top-0 bottom-0 overflow-hidden ${phase === 'speaking' ? 'clara-speaking' : ''}`} style={{ WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 16%,#000 62%,transparent 100%)' }}>
-          <AvatarPortrait src={avatarSrc} name={name} sizeClass="w-full h-full" roundedClass="rounded-none" />
-        </div>
-        {/* Use the same photo silhouette as the live call. */}
-        {originalPortrait && getLookId() === 'photo' && <div className="absolute inset-0 pointer-events-none" style={{ WebkitMask: `${originalHaloMask} center / cover no-repeat`, mask: `${originalHaloMask} center / cover no-repeat` }}>
-          <svg viewBox="0 0 300 400" preserveAspectRatio="none" className={`absolute left-[2%] top-[5%] w-[96%] h-[57%] ${phase === 'speaking' || phase === 'listening' ? 'sofey-halo-live' : ''}`}>
-            <defs>
-              <linearGradient id="offHaloG" x1="0" x2="1" y1="0" y2="1">
-                <stop offset="0" stopColor={ringA} />
-                <stop offset="1" stopColor={ringB} />
-              </linearGradient>
-            </defs>
-            <g fill="none" strokeLinecap="round">
-              <ellipse cx="150" cy="200" rx="140" ry="190" stroke="url(#offHaloG)" strokeWidth="1.6" opacity="0.85" className="sofey-halo-a" vectorEffect="non-scaling-stroke" />
-              <ellipse cx="150" cy="200" rx="146" ry="180" stroke="url(#offHaloG)" strokeWidth="1.2" opacity="0.6" className="sofey-halo-b" vectorEffect="non-scaling-stroke" />
-            </g>
-          </svg>
-        </div>}
-      </div>
-      <div className="absolute inset-x-0 bottom-0 h-[48%] pointer-events-none" style={{ background: 'linear-gradient(to top,#0B0A10 35%,rgba(11,10,16,0))' }} aria-hidden="true" />
-      <style>{`
-        @keyframes sofeyHaloA{0%{transform:rotate(-3deg) scale(1)}50%{transform:rotate(3deg) scale(1.03)}100%{transform:rotate(-3deg) scale(1)}}
-        @keyframes sofeyHaloB{0%{transform:rotate(4deg) scale(1.02)}50%{transform:rotate(-4deg) scale(0.98)}100%{transform:rotate(4deg) scale(1.02)}}
-        @keyframes sofeyBreath{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
-        .sofey-halo-a{transform-origin:150px 200px;animation:sofeyHaloA 6s ease-in-out infinite}
-        .sofey-halo-b{transform-origin:150px 200px;animation:sofeyHaloB 8s ease-in-out infinite}
-        .sofey-halo-live{animation:sofeyBreath 2.4s ease-in-out infinite}
-        @media (prefers-reduced-motion: reduce){.sofey-halo-a,.sofey-halo-b,.sofey-halo-live{animation:none}}
-      `}</style>
-
-      <div className="absolute inset-x-0 top-0 z-10 px-4 pt-[max(14px,env(safe-area-inset-top))] flex items-start justify-between">
-        <button type="button" onClick={hangUp} aria-label="Back (ends the call)" className="w-11 h-11 rounded-full grid place-items-center bg-white/10 border border-white/10">
-          <ChevronLeft className="w-5 h-5" />
+    <div className="sofey-call fixed inset-0 z-[70]" role="dialog" aria-label={`Voice call with ${name}`}>
+      {/* Header row */}
+      <div className="z-10 px-4 pt-[max(14px,env(safe-area-inset-top))] pb-2 flex items-start justify-between gap-2">
+        <button type="button" onClick={hangUp} aria-label="Back (ends the call)" className="sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center bg-[#261F1A] border border-[#3A2E24]">
+          <ChevronLeft className="w-5 h-5 rtl:rotate-180" />
         </button>
-        <div className="flex flex-col items-center gap-1.5 pt-0.5">
-          <h2 className="text-2xl font-display font-bold text-white leading-none">{name}</h2>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs text-slate-200 tabular-nums" role="status">
-            <span className="w-2 h-2 rounded-full" style={{ background: stateColor }} />
-            {timer} · {stateLabel}
+        <div className="flex min-w-0 flex-col items-center gap-1.5 pt-0.5">
+          <h2 className="max-w-full truncate text-2xl font-display font-bold text-[#F5EFE8] leading-none">{name}</h2>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#261F1A] border border-[#3A2E24] px-3 py-1 text-xs text-[#E8DCCB]" role="status">
+            <span className={`w-2 h-2 rounded-full ${phase === 'listening' || phase === 'speaking' ? 'sofey-state-live' : ''}`} style={{ background: stateColor }} aria-hidden="true" />
+            <CallTimer key={`${paused ? 'paused' : 'live'}-${attempt}`} startedAt={startedAtRef.current} running={!paused} />
+            <span aria-hidden="true">·</span>
+            <span>{stateLabel}</span>
           </span>
         </div>
-        <button type="button" onClick={() => { setTimingLine(describeTiming()); setSheetOpen(true); }} aria-label="Call settings" className="w-11 h-11 rounded-full grid place-items-center bg-white/10 border border-white/10">
+        <button type="button" onClick={() => { setTimingLine(describeTiming()); setSheetOpen(true); }} aria-label="Call settings" className="sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center bg-[#261F1A] border border-[#3A2E24]">
           <Settings className="w-5 h-5" />
         </button>
       </div>
 
-      <div className="absolute inset-x-0 bottom-[104px] z-10 px-4 space-y-2.5">
+      {/* Stage row: minmax(0,1fr) absorbs caption/keyboard growth */}
+      <div className="sofey-call-stage" aria-hidden="true">
+        <div className="sofey-call-portrait">
+          <div ref={haloRef} className="sofey-call-halo" />
+          <div className={`absolute inset-0 overflow-hidden rounded-[var(--sofey-radius-stage)] border border-[#3A2E24] ${phase === 'speaking' ? 'clara-speaking' : ''}`}>
+            <AvatarPortrait src={avatarSrc} name={name} sizeClass="w-full h-full" roundedClass="rounded-none" />
+          </div>
+          {originalPortrait && getLookId() === 'photo' && (
+            <svg viewBox="0 0 300 400" preserveAspectRatio="none" className="pointer-events-none absolute -inset-3 h-[calc(100%+24px)] w-[calc(100%+24px)]">
+              <defs>
+                <linearGradient id="offHaloG" x1="0" x2="1" y1="0" y2="1">
+                  <stop offset="0" stopColor={ringA} />
+                  <stop offset="1" stopColor={ringB} />
+                </linearGradient>
+              </defs>
+              <ellipse cx="150" cy="200" rx="144" ry="194" fill="none" stroke="url(#offHaloG)" strokeWidth="1.4" opacity="0.7" vectorEffect="non-scaling-stroke" />
+            </svg>
+          )}
+        </div>
+      </div>
+
+      {/* Caption row: reserved slot, capped, scrolls internally; dock never moves */}
+      <div className="z-10 px-4 pb-2.5 space-y-2.5">
         {paused && (
-          <div role="status" className="rounded-2xl bg-sky-950/70 border border-sky-800 px-3.5 py-2.5 text-xs text-sky-100">
+          <div role="status" className="rounded-[var(--sofey-radius-card)] bg-[#261F1A] border border-[#3A2E24] px-3.5 py-2.5 text-xs text-[#F5EFE8]">
             <p className="font-semibold">Call restored</p>
-            <p className="mt-0.5 text-sky-200/90">The app closed while this call was open. Nothing is listening until you tap Resume.</p>
+            <p className="mt-0.5 text-[#C9BBA9]">The app closed while this call was open. Nothing is listening until you tap Resume.</p>
             {restoredLines.length > 0 && (
               <ul className="mt-2 space-y-1">
                 {restoredLines.map((t, i) => (
-                  <li key={`${i}-${t.role}`} className="text-[12px] leading-snug text-sky-100/80">
-                    <span className="text-sky-300/80">{t.role === 'user' ? 'You' : name}: </span>
+                  <li key={`${i}-${t.role}`} dir="auto" className="sofey-caption-ar text-[12px] text-[#E8DCCB]">
+                    <span className="text-[#F0B070]">{t.role === 'user' ? 'You' : name}: </span>
                     {t.text}
                   </li>
                 ))}
               </ul>
             )}
             <div className="mt-2 flex gap-2">
-              <button type="button" onClick={resume} className="min-h-[44px] px-5 rounded-full bg-white/15 border border-white/20 text-sm font-semibold text-white">Resume</button>
-              <button type="button" onClick={hangUp} className="min-h-[44px] px-5 rounded-full bg-white/10 border border-white/15 text-sm text-slate-200">End call</button>
+              <button type="button" onClick={resume} className="sofey-press min-h-[48px] px-5 rounded-full bg-[#E2923E] text-sm font-semibold text-[#1E1815]">Resume</button>
+              <button type="button" onClick={hangUp} className="sofey-press min-h-[48px] px-5 rounded-full bg-[#1E1814] border border-[#3A2E24] text-sm text-[#E8DCCB]">End call</button>
             </div>
           </div>
         )}
         {error && (
-          <div role="alert" className="rounded-2xl bg-rose-950/80 border border-rose-800 px-3.5 py-2.5 text-xs text-rose-200 text-center">
+          <div role="alert" className="rounded-[var(--sofey-radius-card)] bg-[#2A1414] border border-[#5C2326] px-3.5 py-2.5 text-xs text-[#F3C2C4] text-center">
             <p>{error}</p>
             {phase === 'error' && (
-              <button type="button" onClick={retry} className="mt-2 min-h-[44px] px-5 rounded-full bg-white/15 border border-white/20 text-sm font-semibold text-white">Try again</button>
+              <button type="button" onClick={retry} className="sofey-press mt-2 min-h-[48px] px-5 rounded-full bg-[#E2923E] text-sm font-semibold text-[#1E1815]">Try again</button>
             )}
           </div>
         )}
         {!paused && (
-          <div className="rounded-[24px] bg-white/10 border border-white/10 backdrop-blur-md px-4 py-3">
-            <div className="overflow-hidden space-y-1.5" style={{ maxHeight: 112, WebkitMaskImage: 'linear-gradient(to bottom,transparent 0,#000 18px)', maskImage: 'linear-gradient(to bottom,transparent 0,#000 18px)' }}>
-              {capText ? (
-                <>
-                  <p className="text-[10px] uppercase tracking-wide text-slate-400">{capWho}</p>
-                  <p dir="auto" lang={isAr ? 'ar' : undefined} className={`text-[15px] leading-snug ${isAr ? 'text-amber-100/90' : 'text-white'}`}>{capText}</p>
-                </>
-              ) : (
-                <p className="text-xs text-slate-400 text-center py-3">Captions appear here as you talk.</p>
-              )}
-            </div>
+          <div ref={captionRef} className="sofey-call-caption px-4 py-3" aria-live="polite">
+            {capText ? (
+              <>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#F0B070]">{capWho}</p>
+                <p
+                  dir={isAr ? 'rtl' : 'auto'}
+                  lang={isAr ? 'ar' : undefined}
+                  className={`sofey-caption-ar mt-1 text-[16px] ${isAr ? 'text-[#FFD9A8]' : 'text-[#F5EFE8]'}`}
+                >
+                  {capText}
+                </p>
+              </>
+            ) : (
+              <p className="sofey-gloss py-3 text-center text-xs">Captions appear here as you talk.</p>
+            )}
           </div>
         )}
       </div>
 
-      <div className="absolute inset-x-0 bottom-0 z-10 px-3 pb-[max(14px,env(safe-area-inset-bottom))]">
-        <div className="mx-auto max-w-md flex items-center justify-between gap-1.5 rounded-full bg-white/10 border border-white/10 backdrop-blur-md px-3 py-2.5">
-          <div className="flex rounded-full bg-black/30 p-0.5 text-[11px] font-semibold" role="group" aria-label="Call language">
-            <button type="button" aria-pressed={enOn} onClick={() => setLang('en-US')} className={`px-2.5 py-1.5 rounded-full ${enOn ? 'bg-white/20 text-white' : 'text-slate-400'}`}>EN</button>
-            <button type="button" aria-pressed={arOn} onClick={() => setLang('ar-EG')} className={`px-2.5 py-1.5 rounded-full ${arOn ? 'bg-white/20 text-white' : 'text-slate-400'}`}>AR</button>
+      {/* Dock row */}
+      <div className="z-10 px-3 pb-[max(14px,env(safe-area-inset-bottom))]">
+        <div className="sofey-call-dock mx-auto flex max-w-md items-center justify-between gap-1.5 px-3 py-2.5">
+          <div className="flex shrink-0 rounded-full bg-[#120E0B] p-0.5 text-[11px] font-semibold" role="group" aria-label="Call language">
+            <button type="button" aria-pressed={enOn} onClick={() => setLang('en-US')} className={`min-h-[48px] min-w-[40px] rounded-full ${enOn ? 'bg-[#3A2E24] text-[#F5EFE8]' : 'text-[#A89B8E]'}`}>EN</button>
+            <button type="button" aria-pressed={arOn} onClick={() => setLang('ar-EG')} className={`min-h-[48px] min-w-[40px] rounded-full ${arOn ? 'bg-[#3A2E24] text-[#F5EFE8]' : 'text-[#A89B8E]'}`}>AR</button>
           </div>
-          <button type="button" onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={muted} className={`${dockBtn} ${muted ? '!bg-amber-500 !text-slate-950' : ''}`}>
+          <button type="button" onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={muted} className={`${dockBtn} ${muted ? '!bg-[#E2923E] !text-[#1E1815]' : ''}`}>
             {muted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
           </button>
-          <button type="button" onClick={hangUp} aria-label="Hang up" style={{ background: '#ef4444' }} className="w-[72px] h-[72px] -my-3 rounded-full text-white grid place-items-center shadow-lg shadow-rose-900/50 active:scale-95 transition">
-            <span className="flex flex-col items-center gap-0.5 text-[10px] font-semibold"><PhoneOff className="w-6 h-6" />End Call</span>
+          <button type="button" onClick={hangUp} aria-label="Hang up" style={{ background: '#C62F3B' }} className="sofey-press -my-3 grid h-[72px] w-[72px] shrink-0 place-items-center rounded-full text-white">
+            <span className="flex flex-col items-center gap-0.5 text-[11px] font-semibold"><PhoneOff className="w-6 h-6" />End Call</span>
           </button>
-          <button type="button" onClick={interrupt} disabled={paused || !canInterrupt(phase)} aria-label="Interrupt her" title={bargeState === 'tap-only' ? 'This phone cannot listen while she speaks, so tapping here is how you stop her' : 'Stop her mid-reply'} className={`${dockBtn} disabled:opacity-40`}>
+          <button type="button" onClick={interrupt} disabled={paused || !canInterrupt(phase)} aria-label="Interrupt her" title="Tap to stop her mid-reply" className={`${dockBtn} disabled:opacity-40`}>
             <Volume2 className="w-5 h-5" />
           </button>
-          <div className={`${dockBtn} relative`} role="img" aria-label="Hands-free listening" title={bargeState === 'tap-only' ? 'Hands-free: she listens again after each reply. Talk-over needs tap on this phone.' : 'Hands-free: talk over her to interrupt, she listens again after each reply'}>
+          <div className={`${dockBtn} relative`} role="img" aria-label="Hands-free listening" title="Hands-free: she listens again after each reply. Tap Interrupt to stop her.">
             <AudioLines className="w-5 h-5" />
-            <span className="absolute -bottom-1 -right-1 text-[8px] font-bold rounded-full bg-slate-700 px-1 py-px">VAD</span>
+            <span className="absolute -bottom-1 -end-1 rounded-full bg-[#3A2E24] px-1 py-px text-[9px] font-bold">VAD</span>
           </div>
         </div>
       </div>
 
       {sheetOpen && (
-        <div className="absolute inset-0 z-20 flex flex-col justify-end bg-black/60" onClick={() => setSheetOpen(false)}>
-          <div className="rounded-t-[28px] bg-[#16141f] border-t border-white/10 px-5 pt-4 pb-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div className="absolute inset-0 z-20 flex flex-col justify-end bg-black/70" onClick={() => setSheetOpen(false)}>
+          <div className="max-h-[85%] overflow-y-auto rounded-t-[28px] border-t border-[#3A2E24] bg-[#1E1814] px-5 pt-4 pb-[max(24px,env(safe-area-inset-bottom))] space-y-4" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-white">Call settings</h3>
-              <button type="button" onClick={() => setSheetOpen(false)} aria-label="Close" className="w-9 h-9 rounded-full grid place-items-center bg-white/10"><X className="w-4 h-4" /></button>
+              <h3 className="text-base font-semibold text-[#F5EFE8]">Call settings</h3>
+              <button type="button" onClick={() => setSheetOpen(false)} aria-label="Close" className="sofey-press grid h-12 w-12 place-items-center rounded-full bg-[#261F1A] border border-[#3A2E24]"><X className="w-4 h-4" /></button>
             </div>
-            <label className="text-xs text-slate-300 flex items-center justify-between gap-3">
+            <label className="text-xs text-[#E8DCCB] flex items-center justify-between gap-3">
               Call language
-              <select value={callLanguage} onChange={(e) => setLang(e.target.value)} className="rounded-lg bg-white/10 border border-white/20 px-2 py-1 min-h-[40px] text-white">
+              <select value={callLanguage} onChange={(e) => setLang(e.target.value)} className="min-h-[48px] rounded-lg border border-[#3A2E24] bg-[#261F1A] px-2 py-1 text-[#F5EFE8]">
                 <option className="text-slate-900" value="en-US">English</option>
                 <option className="text-slate-900" value="ar-EG">العربية (مصرى)</option>
                 <option className="text-slate-900" value="ar-SA">العربية</option>
                 <option className="text-slate-900" value="fr-FR">Français</option>
               </select>
             </label>
-            <p className="text-[11px] text-slate-400">On-device engine. Works offline and uses your phone's installed speech services. Captions show one language, as spoken. VAD is a status badge: she listens again after each reply.</p>
-            <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 space-y-1.5">
-              <p className="text-[11px] text-slate-300">
-                Talk-over: <span className="font-semibold text-white">{bargeState === 'tap-only' ? 'tap only on this phone' : bargeState === 'on' ? 'on' : 'not tried yet'}</span>
+            <p className="text-[11px] text-[#C9BBA9]">On-device engine. Works offline and uses your phone's installed speech services. Captions show one language, as spoken. Tap Interrupt to stop her mid-reply; she listens again after each reply.</p>
+            <div className="rounded-xl border border-[#3A2E24] bg-[#261F1A] px-3 py-2.5 space-y-1.5">
+              <p className="text-[11px] text-[#E8DCCB]">
+                Talk-over: <span className="font-semibold text-[#F5EFE8]">{bargeState === 'tap-only' ? 'tap only on this phone' : bargeState === 'on' ? 'on' : 'not tried yet'}</span>
               </p>
-              <label className="flex items-center justify-between gap-3 text-[11px] text-slate-300">
+              <label className="flex min-h-[48px] items-center justify-between gap-3 text-[11px] text-[#E8DCCB]">
                 Record voice timings (debug)
-                <input type="checkbox" checked={timingOn} onChange={(e) => toggleTiming(e.target.checked)} aria-label="Record voice timings" className="h-4 w-4" />
+                <input type="checkbox" checked={timingOn} onChange={(e) => toggleTiming(e.target.checked)} aria-label="Record voice timings" className="h-5 w-5" />
               </label>
-              <p className="text-[11px] text-slate-400">{timingLine}</p>
-              <button type="button" onClick={saveTimings} className="min-h-[38px] px-3 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-white">Save timing file</button>
-              {timingPath && <p className="text-[11px] text-emerald-300">Saved to {timingPath}</p>}
+              <p className="text-[11px] text-[#C9BBA9]">{timingLine}</p>
+              <button type="button" onClick={saveTimings} className="sofey-press min-h-[48px] px-3 rounded-full border border-[#3A2E24] bg-[#1E1814] text-[11px] font-semibold text-[#F5EFE8]">Save timing file</button>
+              {timingPath && <p className="text-[11px] text-[#F0B070]">Saved to {timingPath}</p>}
               {timingText && (
-                <textarea readOnly value={timingText} aria-label="Voice timing report" className="w-full h-28 rounded-lg bg-black/40 border border-white/10 p-2 text-[10px] text-slate-200" />
+                <textarea readOnly value={timingText} aria-label="Voice timing report" className="h-28 w-full rounded-lg border border-[#3A2E24] bg-[#120E0B] p-2 text-[10px] text-[#E8DCCB]" />
               )}
-              <p className="text-[10px] text-slate-500">Recorded, not claimed: the numbers are what the app can see from JavaScript. Judge the pass lines on the phone.</p>
+              <p className="text-[10px] text-[#A89B8E]">Recorded, not claimed: the numbers are what the app can see from JavaScript. Judge the pass lines on the phone.</p>
             </div>
           </div>
         </div>

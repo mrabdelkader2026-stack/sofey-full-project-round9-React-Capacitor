@@ -67,26 +67,31 @@ import { personaStyleLine, lengthLine, genOptions } from './lib/personaStyle';
 import { PROACTIVE_EVENT, proactiveEnabled } from './lib/personaExtras';
 import { expressionFor, react as reactFace, setSpeaking as setFaceSpeaking } from './lib/looks';
 import { AssistantChatView } from './components/AssistantChatView';
-import { SmartHomeView } from './components/SmartHomeView';
-import { TasksNotesView } from './components/TasksNotesView';
-import { GoogleWorkspaceView } from './components/GoogleWorkspaceView';
-import { ConnectorsView } from './components/ConnectorsView';
-import { AmbientMode } from './components/AmbientMode';
 import { VoiceStudioCard } from './components/VoiceStudioCard';
+// Heavy tabs/sheets are split into their own chunks: Chat and the offline
+// call stay eager (first paint + call must never wait on a chunk), the rest
+// load on first visit. Named exports are adapted to React.lazy's default.
+const lazyNamed = (loader: () => Promise<Record<string, unknown>>, name: string) =>
+  React.lazy(async () => ({ default: (await loader())[name] as React.ComponentType<Record<string, unknown>> }));
+const SmartHomeView = lazyNamed(() => import('./components/SmartHomeView'), 'SmartHomeView');
+const TasksNotesView = lazyNamed(() => import('./components/TasksNotesView'), 'TasksNotesView');
+const GoogleWorkspaceView = lazyNamed(() => import('./components/GoogleWorkspaceView'), 'GoogleWorkspaceView');
+const ConnectorsView = lazyNamed(() => import('./components/ConnectorsView'), 'ConnectorsView');
+const AmbientMode = lazyNamed(() => import('./components/AmbientMode'), 'AmbientMode');
 import { setActiveVoiceMode } from './lib/modeVoices';
-import { SettingsView } from './components/SettingsView';
-import { SkillsView } from './components/SkillsView';
+const SettingsView = lazyNamed(() => import('./components/SettingsView'), 'SettingsView');
+const SkillsView = lazyNamed(() => import('./components/SkillsView'), 'SkillsView');
 import { loadConnectorSettings } from './lib/connectors';
 import { searchWeb, formatWebContext } from './lib/webSearch';
-import { CompanionSettingsView } from './components/CompanionSettingsView';
+const CompanionSettingsView = lazyNamed(() => import('./components/CompanionSettingsView'), 'CompanionSettingsView');
 import { ConfirmationDialog } from './components/ConfirmationDialog';
 import { PersonaSlidersCard } from './components/PersonaSlidersCard';
-import { LivePhoneCallModal } from './components/LivePhoneCallModal';
+const LivePhoneCallModal = lazyNamed(() => import('./components/LivePhoneCallModal'), 'LivePhoneCallModal');
 import { OfflineVoiceCall } from './components/OfflineVoiceCall';
 import { isDirectMode } from './lib/backend';
 import { providerKey } from './lib/aiProvider';
-import { GirlfriendView } from './components/GirlfriendView';
-import { CarMode } from './components/CarMode';
+const GirlfriendView = lazyNamed(() => import('./components/GirlfriendView'), 'GirlfriendView');
+const CarMode = lazyNamed(() => import('./components/CarMode'), 'CarMode');
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { LocalNotifications } from '@capacitor/local-notifications';
@@ -97,10 +102,9 @@ import { Nudge, computeNudges } from './lib/nudges';
 import { HandsFreeState, startHandsFree, stopHandsFree } from './lib/handsFree';
 import { autoLoadBrain, BRAIN_MODELS, brainModelId, brainReady, brainReply, stripThinking } from './lib/offlineBrain';
 import { ENGINE_ROUTING_EVENT, activeEngine, enginePillLabel, loadEngineRouting, setEngineRouting } from './lib/engineRouting';
-import { EngineSheet } from './components/EngineSheet';
-import { PersonaHubView } from './components/PersonaHubView';
-import { PersonaStudioView } from './components/PersonaStudioView';
-import { MemoryView } from './components/MemoryView';
+const EngineSheet = lazyNamed(() => import('./components/EngineSheet'), 'EngineSheet');
+const PersonaStudioView = lazyNamed(() => import('./components/PersonaStudioView'), 'PersonaStudioView');
+const MemoryView = lazyNamed(() => import('./components/MemoryView'), 'MemoryView');
 import { DIALECT_EVENT, dialectPromptLine, dialectSpeechLanguage, loadDialect } from './lib/dialect';
 import {
   PREF_KEYS,
@@ -186,6 +190,14 @@ function readStoredList<T>(key: string, fallback: T): T {
 function nowTimeLabel(): string {
   return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
+
+const ViewSkeleton = () => (
+  <div role="status" aria-label="Loading" className="mx-auto w-full max-w-2xl space-y-3 py-2">
+    <div className="sofey-skeleton h-28" aria-hidden="true" />
+    <div className="sofey-skeleton h-40" aria-hidden="true" />
+    <div className="sofey-skeleton h-24" aria-hidden="true" />
+  </div>
+);
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('assistant');
@@ -1102,7 +1114,7 @@ export default function App() {
 
   const handleSendMessage = async (
     text: string,
-    options?: { skipUserAppend?: boolean; activity?: string; speak?: boolean }
+    options?: { skipUserAppend?: boolean; activity?: string; speak?: boolean; onToken?: (soFar: string) => void; signal?: AbortSignal }
   ) => {
     setChatError(null);
     const shouldSpeak = options?.speak ?? profile.autoSpeak;
@@ -1207,8 +1219,12 @@ export default function App() {
           const out = await brainReply(
             system,
             [...history, { role: 'user', content: text }],
-            (soFar) => setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: soFar } : m))),
-            undefined,
+            (soFar) => {
+              setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: soFar } : m)));
+              // Voice call: stream tokens into the clause TTS queue + caption.
+              options?.onToken?.(soFar);
+            },
+            options?.signal,
             genOptions(profile, mode)
           );
           const final = out || reply.text;
@@ -1784,7 +1800,7 @@ export default function App() {
     VOICE_OPTIONS.find((v) => v.id === profile.voiceName)?.label || profile.voiceName;
 
   return (
-    <div className="min-h-screen max-w-[100vw] overflow-x-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pt-[env(safe-area-inset-top)] lg:pt-0">
+    <div className="sofey-shell bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <IntroSplash
         name={profile.name || DEFAULT_PROFILE.name}
         avatarSrc={avatarSrc}
@@ -1793,7 +1809,7 @@ export default function App() {
         }}
       />
       {/* 3-Zone Top Bar */}
-      <header className="hidden lg:block sticky top-0 z-30 h-13 sm:h-16 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+      <header className="hidden lg:block shrink-0 z-30 h-13 sm:h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
         <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-8">
           {/* Zone 1: Single-line brand wordmark */}
           <button
@@ -1801,7 +1817,7 @@ export default function App() {
             onClick={() => setActiveTab('assistant')}
             className="flex items-center gap-2 text-lg font-display font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 min-w-0"
           >
-            <img src={`${import.meta.env.BASE_URL}brand/logo.jpg`} alt="" className="w-8 h-8 rounded-full object-cover ring-2 ring-rose-400/70" />
+            <img src={`${import.meta.env.BASE_URL}brand/logo.jpg`} alt="" width={64} height={64} decoding="async" className="w-8 h-8 rounded-full object-cover ring-2 ring-amber-500/70" />
             <span className="hidden sm:inline">{profile.name || DEFAULT_PROFILE.name}</span>
           </button>
 
@@ -1882,10 +1898,11 @@ export default function App() {
       </header>
 
       {/* Main Workspace */}
-      <main className="flex-1 min-w-0 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
+      <main className="sofey-main max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
+        <React.Suspense fallback={<ViewSkeleton />}>
         {activeTab === 'assistant' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-8">
+          <div className="sofey-fill grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-6 items-stretch min-h-0">
+            <div className="min-w-0 min-h-0 h-full">
               <AssistantChatView
                 profile={profile}
                 avatarSrc={avatarSrc}
@@ -1962,8 +1979,8 @@ export default function App() {
             </div>
 
             {/* Desktop Daily Snapshot Rail */}
-            <aside className="hidden lg:flex lg:col-span-4 flex-col gap-4">
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+            <aside className="hidden lg:flex min-w-0 min-h-0 overflow-y-auto flex-col gap-4 pe-1">
+              <div className="sofey-cv rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
                 <div className="flex items-center gap-3.5">
                   <AvatarPortrait
                     src={avatarSrc}
@@ -2012,7 +2029,7 @@ export default function App() {
               </div>
 
               {/* Activity & Watch Snapshot */}
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+              <div className="sofey-cv rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Activity &amp; Watch
@@ -2045,7 +2062,7 @@ export default function App() {
               </div>
 
               {/* Home Snapshot */}
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+              <div className="sofey-cv rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Home Snapshot
@@ -2075,7 +2092,7 @@ export default function App() {
               </div>
 
               {/* Open Tasks Snapshot */}
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+              <div className="sofey-cv rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Focus Tasks
@@ -2285,12 +2302,13 @@ export default function App() {
             onRequestClearData={() => setConfirmResetOpen(true)}
           />
         )}
+        </React.Suspense>
       </main>
 
       {/* Layout B: four bottom tabs only - Chat, Call, Persona, Engine.
           Every other section stays reachable inside Persona. */}
       <nav
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 min-h-[56px] pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-[repeat(5,minmax(0,1fr))] items-stretch"
+        className="sofey-tabbar lg:hidden fixed bottom-0 inset-x-0 z-40 min-h-[56px] grid grid-cols-[repeat(5,minmax(0,1fr))] items-stretch"
         aria-label="Mobile navigation"
       >
         {(
@@ -2314,20 +2332,21 @@ export default function App() {
               key={key}
               type="button"
               onClick={() => (tab ? setActiveTab(tab) : action?.())}
-              className={`min-h-[56px] min-w-0 px-0.5 flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                active
-                  ? 'text-indigo-600 dark:text-indigo-400'
-                  : 'text-slate-500 dark:text-slate-400'
+              aria-current={active ? 'page' : undefined}
+              className={`sofey-press min-h-[56px] min-w-0 px-0.5 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                active ? '' : 'text-slate-500 dark:text-slate-400'
               }`}
             >
               <Icon className="w-5 h-5" />
-              <span className="max-w-full truncate text-[10px] leading-tight font-medium tracking-tight">{label}</span>
+              <span className="max-w-full truncate text-[11px] leading-tight font-medium tracking-tight">{label}</span>
+              <span className="sofey-tab-dot" aria-hidden="true" />
             </button>
           );
         })}
       </nav>
 
       {carMode && (
+        <React.Suspense fallback={null}>
         <CarMode
           personaName={profile.name}
           avatarSrc={avatarSrc}
@@ -2345,6 +2364,7 @@ export default function App() {
           onWhatsNext={whatsNext}
           onExit={() => setCarMode(false)}
         />
+        </React.Suspense>
       )}
 
       {/* Real-Time Phone Call Conversation Modal (Gemini Live API) */}
@@ -2361,11 +2381,13 @@ export default function App() {
             ? `Good ${daypart}${partner.userNickname ? ` ${partner.userNickname}` : ''}, I missed you. How are you?`
             : `Good ${daypart}, it's ${profile.name}. What can I do for you?`;
         })()}
-        onAsk={(text) => sendRef.current(text, { speak: false })}
+        onAsk={(text, onToken, signal) => sendRef.current(text, { speak: false, onToken, signal })}
         onHangUp={handleHangUpCall}
       />
+      {callOpen && online && isDirectMode() && !!providerKey('google') && !liveCallFailed && (
+      <React.Suspense fallback={null}>
       <LivePhoneCallModal
-        open={callOpen && online && isDirectMode() && !!providerKey('google') && !liveCallFailed}
+        open
         onUnavailable={() => setLiveCallFailed(true)}
         originalPortrait={profile.avatarId === 'original'}
         profile={profile}
@@ -2381,6 +2403,8 @@ export default function App() {
         onExecuteAction={(name, args) => executeAssistantAction(name, args)}
         onHangUp={handleHangUpCall}
       />
+      </React.Suspense>
+      )}
 
       {/* Mandatory Google Calendar Mutation Confirmation Dialog */}
       <ConfirmationDialog
@@ -2428,6 +2452,8 @@ export default function App() {
       />
 
       {/* Stage 8: ambient screensaver (mockups: full-screen living avatar) */}
+      {ambientOpen && (
+      <React.Suspense fallback={null}>
       <AmbientMode
         open={ambientOpen}
         personaName={profile.name}
@@ -2442,8 +2468,12 @@ export default function App() {
         onOpenCall={() => { setAmbientOpen(false); stopSpeech(); setCallOpen(true); }}
         night={darkMode || new Date().getHours() >= 21 || new Date().getHours() < 6}
       />
+      </React.Suspense>
+      )}
 
       {/* P4.17 + layout E: AI Engine bottom sheet */}
+      {engineOpen && (
+      <React.Suspense fallback={null}>
       <EngineSheet
         open={engineOpen}
         personaName={profile.name}
@@ -2455,11 +2485,13 @@ export default function App() {
         }}
         onClose={() => setEngineOpen(false)}
       />
+      </React.Suspense>
+      )}
 
       {/* P2.6: "Memory updated" pill - inspect or delete what was just learned */}
       {memoryPill && (
         <div
-          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] flex items-center gap-2 rounded-full bg-slate-900 dark:bg-slate-800 text-white text-xs pl-4 pr-1.5 py-1.5 shadow-xl border border-white/10"
+          className="fixed bottom-20 lg:bottom-6 start-1/2 -translate-x-1/2 rtl:translate-x-1/2 z-50 max-w-[92vw] flex items-center gap-2 rounded-full bg-slate-900 dark:bg-slate-800 text-white text-xs ps-4 pe-1.5 py-1.5 border border-white/10"
           role="status"
         >
           <span className="truncate max-w-[55vw]">Memory updated: {memoryPill.text}</span>
@@ -2501,7 +2533,7 @@ export default function App() {
       {/* P5.27: Post-call sheet - next step after hanging up */}
       {postCall && (
         <div
-          className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/60 backdrop-blur-sm"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70"
           role="dialog"
           aria-label="Call ended"
           onClick={() => setPostCall(null)}
