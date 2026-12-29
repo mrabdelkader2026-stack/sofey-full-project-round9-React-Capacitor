@@ -19,7 +19,8 @@ import {
   MicOff,
   Moon,
   Sun,
-  Paperclip,
+  Plus,
+  Image as ImageIcon2,
   Phone,
   Send,
   Smile,
@@ -40,6 +41,7 @@ import {
   TaskItem,
 } from '../types';
 import { AvatarPortrait } from './AvatarPortrait';
+import { StageBackground } from './StageBackground';
 import { TodayFocusCard } from './TodayFocusCard';
 
 interface AssistantChatViewProps {
@@ -75,6 +77,7 @@ interface AssistantChatViewProps {
   /** Dev7: which engine is really answering, tap opens the engine sheet. */
   engine?: 'online' | 'device' | 'none';
   onOpenEngine?: () => void;
+  onOpenAmbience?: () => void;
   online?: boolean;
   darkMode?: boolean;
   onToggleDark?: () => void;
@@ -120,6 +123,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
   onOpenMemory,
   engine = 'none',
   onOpenEngine,
+  onOpenAmbience,
   online = true,
   darkMode = false,
   onToggleDark,
@@ -147,7 +151,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
     VOICE_OPTIONS.find((v) => v.id === profile.voiceName)?.label || profile.voiceName;
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({
+    scrollRef.current?.scrollTo?.({
       top: scrollRef.current.scrollHeight,
       behavior: 'smooth',
     });
@@ -315,20 +319,22 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0 min-w-0 rounded-[var(--sofey-radius-stage)] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-      {/* Dev7 header: avatar, name, two engine pills, day/dark switch, then mode chips */}
-      <div className="px-4 sm:px-6 pt-3 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+    <div className="relative flex flex-col h-full min-h-0 min-w-0 overflow-hidden bg-[#16265C] lg:rounded-[var(--sofey-radius-stage)]">
+      {/* Together · Living Stage: full-bleed scene behind header, bubbles, composer */}
+      <StageBackground />
+      <div className="relative z-10 px-4 sm:px-6 pt-[max(12px,env(safe-area-inset-top))] pb-2">
         <div className="flex items-center gap-3">
-          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-14 h-14" />
+          <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-12 h-12 ring-2 ring-white/80" />
           <div className="min-w-0 flex-1">
-            <h2 className="text-lg font-display font-semibold text-slate-900 dark:text-slate-100 truncate leading-tight">
+            <h2 className="text-xl font-display font-bold text-white truncate leading-tight sofey-on-scene">
               {profile.name}
             </h2>
+            <p className="text-[11px] font-medium text-white/90 sofey-on-scene whitespace-nowrap">Together · Living Stage</p>
             <button
               type="button"
               onClick={onOpenEngine}
               aria-label={`AI engine: ${engine === 'online' ? 'Online answering' : engine === 'device' ? 'On-Device AI answering' : 'basic replies only'}. Tap to change`}
-              className="mt-0.5 min-h-[28px] flex items-center gap-1.5 flex-nowrap whitespace-nowrap text-[11px]"
+              className="mt-1 min-h-[28px] flex items-center gap-1.5 flex-nowrap whitespace-nowrap text-[11px]"
             >
               {([
                 { id: 'online', label: 'Online' },
@@ -340,8 +346,8 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                     key={p.id}
                     className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium ${
                       on
-                        ? 'border-emerald-500/50 text-slate-800 dark:text-slate-100 bg-emerald-500/10'
-                        : 'border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500'
+                        ? 'border-emerald-300/70 text-white bg-emerald-500/35'
+                        : 'border-white/35 text-white/75 bg-[#0B1026]/35'
                     }`}
                   >
                     <span className={`w-1.5 h-1.5 rounded-full ${on ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'}`} />
@@ -351,6 +357,16 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
               })}
             </button>
           </div>
+          {onOpenAmbience && (
+            <button
+              type="button"
+              onClick={onOpenAmbience}
+              aria-label="Background and ambience"
+              className="sofey-press shrink-0 grid h-11 w-11 place-items-center rounded-full bg-white/90 text-[#1D4ED8] shadow"
+            >
+              <ImageIcon2 className="w-5 h-5" />
+            </button>
+          )}
           {onToggleDark && (
             <button
               type="button"
@@ -358,7 +374,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
               role="switch"
               aria-checked={darkMode}
               aria-label="Dark mode"
-              className="shrink-0 relative w-[60px] h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800"
+              className="shrink-0 relative w-[60px] h-8 rounded-full border border-white/40 bg-[#0B1026]/45"
             >
               <Sun className={`absolute start-2 top-1.5 w-4 h-4 ${darkMode ? 'text-slate-500' : 'text-amber-600'}`} />
               <Moon className={`absolute end-2 top-1.5 w-4 h-4 ${darkMode ? 'text-amber-400' : 'text-slate-400'}`} />
@@ -372,7 +388,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
         </div>
 
         <div
-          className="mt-2.5 grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,1.9fr)] gap-0.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800"
+          className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,1.9fr)] gap-0.5 p-1 rounded-full bg-[#0B1026]/45 border border-white/25"
           role="group"
           aria-label="Conversation mode"
         >
@@ -392,15 +408,15 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
               aria-pressed={mode === item.id}
               className={`min-h-[36px] min-w-0 px-1 py-1.5 text-[12px] font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 mode === item.id
-                  ? 'bg-amber-500 text-[#1E1815] shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300'
+                  ? 'bg-[#F97316] text-white shadow-sm'
+                  : 'text-white/85'
               }`}
             >
               {item.short}
             </button>
           ))}
           <span
-            className="min-h-[36px] min-w-0 px-1 py-1.5 text-[12px] font-medium rounded-lg text-slate-400 dark:text-slate-500 whitespace-nowrap inline-flex items-center justify-center gap-1"
+            className="min-h-[36px] min-w-0 px-1 py-1.5 text-[12px] font-medium rounded-lg text-white/60 whitespace-nowrap inline-flex items-center justify-center gap-1"
             aria-label="Incognito, coming soon"
           >
             Incognito
@@ -410,13 +426,13 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
       </div>
 
       {/* Scrollable Feed - stage 8: soft gradient + her avatar faintly behind the chat */}
-      <div className="relative flex-1 min-h-0 min-w-0 flex flex-col">
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-5 space-y-5">
+      <div className="relative z-10 flex-1 min-h-0 min-w-0 flex flex-col">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 sm:px-6 pt-[16vh] pb-4 space-y-4">
         {memoryHighlight && (
           <button
             type="button"
             onClick={onOpenMemory}
-            className="w-full min-h-[40px] rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/30 px-4 py-2 text-start text-[11px] text-indigo-700 dark:text-indigo-300 flex items-center gap-2"
+            className="w-full min-h-[40px] rounded-2xl bg-white/92 border border-white/60 px-4 py-2 text-start text-[11px] text-[#1D4ED8] flex items-center gap-2 shadow"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span dir="auto" className="truncate">
@@ -430,7 +446,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
         )}
 
         {sentiment && (
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 px-4 py-3 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-4">
+          <div className="rounded-2xl bg-white/92 border border-white/60 px-4 py-3 text-xs text-slate-600 flex items-center justify-between gap-4 shadow">
             <span>
               Tone check: <strong className="text-slate-900 dark:text-slate-100">{sentiment.mood}</strong>
               {' · '}
@@ -441,9 +457,9 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
 
         {messages.length === 0 && (
           <div className="mx-auto max-w-sm text-center py-10">
-            <p className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">أهلاً بيك</p>
-            <p dir="rtl" lang="ar" className="sofey-caption-ar mt-2 text-sm text-slate-600 dark:text-slate-300">أنا هنا معاك، حتى من غير إنترنت. كلّمني أو ابعت رسالة.</p>
-            <p className="sofey-gloss mt-1 text-xs">I'm here with you, even offline. Call me or send a message.</p>
+            <p className="font-display text-lg font-semibold text-white sofey-on-scene">أهلاً بيك</p>
+            <p dir="rtl" lang="ar" className="sofey-caption-ar mt-2 text-sm text-white sofey-on-scene">أنا هنا معاك، حتى من غير إنترنت. كلّمني أو ابعت رسالة.</p>
+            <p className="mt-1 text-xs text-white/90 sofey-on-scene">I'm here with you, even offline. Call me or send a message.</p>
           </div>
         )}
         {messages.map((msg) => {
@@ -456,10 +472,8 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
               className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`min-w-0 max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed ${
-                  isUser
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700'
+                className={`min-w-0 max-w-[84%] sm:max-w-[72%] px-4 py-3 text-[15px] leading-relaxed ${
+                  isUser ? 'sofey-bubble-user' : 'sofey-bubble-her'
                 }`}
               >
                 <p dir="auto" className="sofey-caption-ar whitespace-pre-wrap break-words text-start">{msg.text}</p>
@@ -520,7 +534,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                           href={source.uri}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 text-xs text-indigo-600 dark:text-indigo-400 hover:underline truncate"
+                          className="inline-flex items-center gap-1.5 text-xs text-[#2563EB] hover:underline truncate"
                         >
                           <ExternalLink className="w-3 h-3 shrink-0" />
                           <span className="truncate">{source.title}</span>
@@ -531,7 +545,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                 )}
               </div>
 
-              <div className="mt-1.5 flex items-center gap-3 px-1 text-xs text-slate-500 dark:text-slate-400">
+              <div className="mt-1.5 flex items-center gap-3 px-1 text-xs text-white/90 sofey-on-scene">
                 <bdi dir="ltr" className="sofey-ltr">{msg.timestamp}</bdi>
                 {!isUser && (
                   <button
@@ -539,7 +553,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                     onClick={() =>
                       isPlaying ? onStopSpeech() : onPlaySpeech(msg.text, msg.id)
                     }
-                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 min-h-[28px]"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-white hover:text-amber-200 min-h-[28px]"
                   >
                     {isPlaying ? (
                       <>
@@ -560,10 +574,10 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
         })}
 
         {activeActivity && (
-          <div className="rounded-2xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+          <div className="rounded-[20px] bg-white/95 border border-white/60 p-5 space-y-3 shadow">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-medium text-indigo-600 dark:text-indigo-400 capitalize">
+                <p className="text-xs font-medium text-[#2563EB] capitalize">
                   {activeActivity.type} Activity
                 </p>
                 <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
@@ -652,7 +666,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
         )}
 
         {(sending || activityLoading || transcribing) && (
-          <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 px-1" role="status">
+          <div className="flex items-center gap-2 text-sm text-white sofey-on-scene px-1" role="status">
             <span className="sofey-state-live w-2 h-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
             <span>
               {transcribing
@@ -667,7 +681,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
       </div>
 
       {/* Quick Prompts & Composer */}
-      <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/90 px-4 sm:px-6 py-3 space-y-2.5">
+      <div className="relative z-10 px-3 sm:px-6 pt-1 pb-3 space-y-2">
         {approval && (
           <div
             className="rounded-2xl border border-amber-400/70 bg-white dark:bg-slate-900 p-3.5"
@@ -758,14 +772,14 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
 
         {!messages.some((m) => m.role === 'user') && (
           <div>
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">Suggested Activities</p>
+            <p className="sr-only">Suggested Activities</p>
             <div className="sofey-chip-rail items-center">
               <button
                 type="button"
                 onClick={onOpenMultiVoice}
-                className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 sofey-glass-chip text-xs font-medium whitespace-nowrap"
               >
-                <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                <Users className="w-3.5 h-3.5 text-[#2563EB]" />
                 Two-Voice Briefing
               </button>
               {(
@@ -782,9 +796,9 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                   type="button"
                   disabled={activityLoading}
                   onClick={() => onLaunchActivity(id)}
-                  className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap disabled:opacity-50"
+                  className="min-h-[36px] shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 sofey-glass-chip text-xs font-medium whitespace-nowrap disabled:opacity-50"
                 >
-                  <Icon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <Icon className="w-3.5 h-3.5 text-[#2563EB]" />
                   {label}
                 </button>
               ))}
@@ -796,7 +810,7 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                   type="button"
                   disabled={sending}
                   onClick={() => onSendMessage(prompt)}
-                  className="min-h-[36px] shrink-0 px-3 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap disabled:opacity-50"
+                  className="min-h-[36px] shrink-0 px-3 py-1.5 sofey-glass-chip text-xs font-medium whitespace-nowrap disabled:opacity-50"
                 >
                   {prompt}
                 </button>
@@ -837,12 +851,12 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="flex items-center gap-2">
+        <form onSubmit={handleSubmit} className="flex items-center gap-1.5 rounded-full bg-white p-1.5 shadow-[0_10px_30px_rgba(11,16,38,0.35)]">
           <label
             aria-label="Attach a file"
-            className="sofey-press min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0 cursor-pointer"
+            className="sofey-press min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#2563EB] shrink-0 cursor-pointer"
           >
-            <Paperclip className="w-5 h-5" />
+            <Plus className="w-6 h-6" />
             <input
               type="file"
               multiple
@@ -860,10 +874,10 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
             onClick={toggleRecording}
             disabled={sending || transcribing}
             aria-label={recording ? 'Stop voice recording' : 'Start voice command'}
-            className={`sofey-press min-h-[48px] min-w-[48px] rounded-xl flex items-center justify-center shrink-0 ${
+            className={`sofey-press min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center shrink-0 ${
               recording
                 ? 'bg-rose-600 text-white hover:bg-rose-700'
-                : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                : 'text-slate-500 hover:bg-slate-100'
             }`}
           >
             {recording ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
@@ -880,17 +894,16 @@ export const AssistantChatView: React.FC<AssistantChatViewProps> = ({
                 : `Message ${profile.name}...`
             }
             disabled={sending || transcribing}
-            className="flex-1 min-w-0 min-h-[48px] px-4 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+            className="flex-1 min-w-0 min-h-[44px] px-2 py-2.5 bg-transparent text-[15px] text-slate-900 placeholder:text-slate-400 outline-none"
           />
 
           <button
             type="submit"
             disabled={!input.trim() || sending || transcribing}
             aria-label="Send message"
-            className="sofey-press min-h-[48px] min-w-[48px] px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#1E1815] text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="sofey-press min-h-[44px] min-w-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white inline-flex items-center justify-center disabled:opacity-50 shrink-0"
           >
-            <Send className="w-4 h-4" />
-            <span className="hidden sm:inline">Send</span>
+            <Send className="w-5 h-5" />
           </button>
         </form>
       </div>

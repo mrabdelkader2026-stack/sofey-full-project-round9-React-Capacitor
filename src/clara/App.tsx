@@ -3,8 +3,10 @@ import { authFetch } from './lib/backend';
 import { exportJsonFile } from './lib/backup';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AudioLines,
   Brain,
   Calendar,
+  CalendarCheck,
   CheckSquare,
   Cpu,
   Heart,
@@ -13,7 +15,9 @@ import {
   Moon,
   Phone,
   Plug,
+  Settings,
   Sliders,
+  User as UserIcon,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -103,6 +107,9 @@ import { HandsFreeState, startHandsFree, stopHandsFree } from './lib/handsFree';
 import { autoLoadBrain, BRAIN_MODELS, brainModelId, brainReady, brainReply, stripThinking } from './lib/offlineBrain';
 import { ENGINE_ROUTING_EVENT, activeEngine, enginePillLabel, loadEngineRouting, setEngineRouting } from './lib/engineRouting';
 const EngineSheet = lazyNamed(() => import('./components/EngineSheet'), 'EngineSheet');
+const AmbienceSheet = lazyNamed(() => import('./components/AmbienceSheet'), 'AmbienceSheet');
+const EnginePrivacy = lazyNamed(() => import('./components/EnginePrivacy'), 'EnginePrivacy');
+const RoutinesView = lazyNamed(() => import('./components/RoutinesView'), 'RoutinesView');
 const PersonaStudioView = lazyNamed(() => import('./components/PersonaStudioView'), 'PersonaStudioView');
 const MemoryView = lazyNamed(() => import('./components/MemoryView'), 'MemoryView');
 import { DIALECT_EVENT, dialectPromptLine, dialectSpeechLanguage, loadDialect } from './lib/dialect';
@@ -125,6 +132,8 @@ import { isContextSharingEnabled, recordOnlineRequest } from './lib/onlinePayloa
 import { localActivity, localActivitySupported, noModelMessage } from './lib/offlineActivity';
 import { isNetworkError, isOnline, markBackendReachable, markBackendUnreachable, onlineFeaturesAllowed, useOnline } from './lib/connectivity';
 import { AMBIENT_IDLE_MS, ambientEnabled } from './lib/ambientPref';
+import { backgroundLabel, useStageBackgroundId } from './lib/stageBackground';
+import { useCustomLooks } from './lib/customLooks';
 import { speakOnDevice, stopDeviceSpeech } from './lib/deviceSpeech';
 import { PlaybackHold } from './lib/playbackHold';
 import { restorableCallSession } from './lib/callSession';
@@ -202,7 +211,7 @@ const ViewSkeleton = () => (
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('assistant');
   // Stage 8: ambient screensaver (full-screen avatar, clock, gestures).
-  const [ambientOpen, setAmbientOpen] = useState(() => ambientEnabled()); // stage 9: the living-avatar home, switchable in Settings
+  const [ambientOpen, setAmbientOpen] = useState(false); // Together Living Stage is the home screen; ambient only after idle / from Settings
   const [dailySection, setDailySection] = useState<'tasks' | 'reminders' | 'notes' | 'fitness'>('tasks');
   const [mode, setMode] = useState<AssistantMode>(() => {
     const saved = localStorage.getItem('clara_mode_v1');
@@ -227,6 +236,13 @@ export default function App() {
     return () => window.removeEventListener(ENGINE_ROUTING_EVENT, refresh);
   }, []);
   const [engineOpen, setEngineOpen] = useState(false);
+  const [ambienceOpen, setAmbienceOpen] = useState(false);
+  const stageBackgroundId = useStageBackgroundId();
+  const customLooks = useCustomLooks();
+  const stageBackgroundLabel = backgroundLabel(
+    stageBackgroundId,
+    customLooks.find((l) => l.id === stageBackgroundId)?.name,
+  );
   // P5.25: dialect (Warm Arabic / Natural Mix / Clear English), persisted per device.
   const [dialect, setDialect] = useState(() => loadDialect());
   useEffect(() => {
@@ -265,7 +281,7 @@ export default function App() {
       {
         id: 'welcome-1',
         role: 'assistant',
-        text: `Good to see you. Tap Voice Call anytime for a real-time phone-style conversation, or message me here to manage your smart home, tasks, physical activity, live news, and Google Calendar.`,
+        text: `أهلاً بيك، أنا هنا معاك دايماً. Good to see you — I'm here with you, always. Tap Talk anytime, or message me here.`, 
         timestamp: nowTimeLabel(),
       },
     ])
@@ -1781,16 +1797,16 @@ export default function App() {
   );
 
   const navItems: Array<{ id: AppTab; label: string; mobileLabel: string; Icon: React.ElementType }> = [
-    { id: 'assistant', label: 'Assistant', mobileLabel: 'Chat', Icon: MessageSquare },
-    { id: 'persona', label: 'Persona', mobileLabel: 'Persona', Icon: Heart },
+    { id: 'assistant', label: 'Together', mobileLabel: 'Together', Icon: Home },
+    { id: 'persona', label: 'Her', mobileLabel: 'Her', Icon: UserIcon },
     { id: 'memory', label: 'Memory', mobileLabel: 'Memory', Icon: Brain },
     { id: 'partner', label: 'Girlfriend', mobileLabel: 'Her', Icon: Heart },
     { id: 'home', label: 'Smart Home', mobileLabel: 'Home', Icon: Home },
-    { id: 'tasks', label: 'Tasks', mobileLabel: 'Tasks', Icon: CheckSquare },
+    { id: 'tasks', label: 'Routines', mobileLabel: 'Routines', Icon: CalendarCheck },
     { id: 'google', label: 'Google Sync', mobileLabel: 'Google', Icon: Calendar },
     { id: 'connectors', label: 'Connectors', mobileLabel: 'Apps', Icon: Plug },
     { id: 'companion', label: 'Voices & Avatar', mobileLabel: 'Voices', Icon: Sliders },
-    { id: 'settings', label: 'Settings', mobileLabel: 'Settings', Icon: Cpu },
+    { id: 'settings', label: 'Engine', mobileLabel: 'Engine', Icon: Settings },
   ];
 
   const thermostat = devices.find((d) => d.kind === 'thermostat');
@@ -1800,12 +1816,12 @@ export default function App() {
     VOICE_OPTIONS.find((v) => v.id === profile.voiceName)?.label || profile.voiceName;
 
   return (
-    <div className="sofey-shell bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="sofey-shell bg-[#FAF6F0] dark:bg-[#0B1026] text-slate-900 dark:text-slate-100">
       <IntroSplash
         name={profile.name || DEFAULT_PROFILE.name}
         avatarSrc={avatarSrc}
         onDone={() => {
-          if (ambientEnabled()) setAmbientOpen(true);
+          /* Land on Together · Living Stage, not the ambient screen. */
         }}
       />
       {/* 3-Zone Top Bar */}
@@ -1898,7 +1914,7 @@ export default function App() {
       </header>
 
       {/* Main Workspace */}
-      <main className="sofey-main max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
+      <main className={`sofey-main max-w-7xl w-full mx-auto pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] lg:pb-8 ${activeTab === 'assistant' ? 'px-0 py-0 lg:px-6 lg:py-6' : 'px-4 sm:px-6 py-4 sm:py-6'}`}>
         <React.Suspense fallback={<ViewSkeleton />}>
         {activeTab === 'assistant' && (
           <div className="sofey-fill grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-6 items-stretch min-h-0">
@@ -1972,6 +1988,7 @@ export default function App() {
                 onOpenMemory={() => setActiveTab('memory')}
                 engine={activeEngine({ routing: engineRouting, online, brainLoaded: brainReady(), fallbackEnabled: onlineFallbackEnabled, budgetOk: canUseOnline() })}
                 onOpenEngine={() => setEngineOpen(true)}
+                onOpenAmbience={() => setAmbienceOpen(true)}
                 online={online}
                 darkMode={darkMode}
                 onToggleDark={() => setDarkMode((d) => !d)}
@@ -2143,9 +2160,18 @@ export default function App() {
         )}
 
         {activeTab === 'tasks' && (
-          <div className="max-w-2xl mx-auto mb-4">
+          <RoutinesView
+            personaName={profile.name}
+            onStartCall={() => {
+              stopSpeech();
+              setCallOpen(true);
+            }}
+          />
+        )}
+        {activeTab === 'tasks' && (
+          <div className="max-w-2xl mx-auto mt-5 mb-4">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="font-display text-xl font-bold">Tasks &amp; Routines</h2>
+              <h2 className="font-display text-xl font-bold">Tasks &amp; Reminders</h2>
               <button
                 type="button"
                 onClick={() => {
@@ -2213,6 +2239,18 @@ export default function App() {
 
 
         {activeTab === 'settings' && (
+          <div className="space-y-4">
+            <EnginePrivacy
+              personaName={profile.name}
+              online={online}
+              googleConnected={!!user}
+              routingLabel={enginePillLabel({ routing: engineRouting, brainLoaded: brainReady(), brainLabel: brainReady() ? brainModelId() : null, online })}
+              onOpenEngine={() => setEngineOpen(true)}
+              onDeleted={() => {
+                setMessages([]);
+                setPreferences([]);
+              }}
+            />
           <SettingsView
             engineLabel={enginePillLabel({ routing: engineRouting, brainLoaded: brainReady(), brainLabel: brainReady() ? brainModelId() : null, online })}
             routing={engineRouting}
@@ -2230,6 +2268,7 @@ export default function App() {
             extrasSlot={renderGf('settings-extras')}
             advancedSlot={<VoiceStudioCard currentMode={mode} onBeforePreview={stopSpeech} />}
           />
+          </div>
         )}
         {activeTab === 'skills' && (
           <SkillsView onBack={() => setActiveTab('settings')} onNavigate={setActiveTab} />
@@ -2263,6 +2302,14 @@ export default function App() {
 
         {/* Persona tab: her look, tone, voice, personas, story and behavior. Memory lives in Settings. */}
         {activeTab === 'persona' && (
+          <div className="sofey-her relative overflow-hidden px-3 py-4 sm:px-5">
+            <header className="mx-auto mb-4 flex w-full max-w-2xl items-center gap-3">
+              <AvatarPortrait src={avatarSrc} name={profile.name} sizeClass="w-14 h-14 ring-2 ring-white/80" />
+              <span className="min-w-0">
+                <span className="block truncate font-display text-2xl font-bold text-white sofey-on-scene">{profile.name}</span>
+                <span className="block text-[13px] text-white/90 sofey-on-scene">Her · look, tone &amp; voice</span>
+              </span>
+            </header>
           <PersonaStudioView
             profile={profile}
             avatarSrc={avatarSrc}
@@ -2272,6 +2319,7 @@ export default function App() {
             onRename={(nextName) => setProfile((p) => ({ ...p, name: nextName }))}
             onBeforePreview={stopSpeech}
           />
+          </div>
         )}
 
         {activeTab === 'companion' && (
@@ -2305,19 +2353,19 @@ export default function App() {
         </React.Suspense>
       </main>
 
-      {/* Layout B: four bottom tabs only - Chat, Call, Persona, Engine.
-          Every other section stays reachable inside Persona. */}
+      {/* Reference tab bar: Together / Talk / Her / Routines / Engine.
+          Underlying tab ids are unchanged; Talk opens the voice call. */}
       <nav
         className="sofey-tabbar lg:hidden fixed bottom-0 inset-x-0 z-40 min-h-[56px] grid grid-cols-[repeat(5,minmax(0,1fr))] items-stretch"
         aria-label="Mobile navigation"
       >
         {(
           [
-            { key: 'chat', label: 'Chat', Icon: MessageSquare, tab: 'assistant' as AppTab },
-            { key: 'call', label: 'Call', Icon: Phone, action: () => { stopSpeech(); setCallOpen(true); } },
-            { key: 'persona', label: 'Persona', Icon: Heart, tab: 'persona' as AppTab },
-            { key: 'tasks', label: 'Tasks', Icon: CheckSquare, tab: 'tasks' as AppTab },
-            { key: 'settings', label: 'Settings', Icon: Cpu, tab: 'settings' as AppTab },
+            { key: 'together', label: 'Together', Icon: Home, tab: 'assistant' as AppTab },
+            { key: 'talk', label: 'Talk', Icon: AudioLines, action: () => { stopSpeech(); setCallOpen(true); } },
+            { key: 'her', label: 'Her', Icon: UserIcon, tab: 'persona' as AppTab },
+            { key: 'routines', label: 'Routines', Icon: CalendarCheck, tab: 'tasks' as AppTab },
+            { key: 'engine', label: 'Engine', Icon: Settings, tab: 'settings' as AppTab },
           ] as Array<{ key: string; label: string; Icon: React.ElementType; tab?: AppTab; action?: () => void }>
         ).map(({ key, label, Icon, tab, action }) => {
           const groups: Record<string, AppTab[]> = {
@@ -2334,7 +2382,7 @@ export default function App() {
               onClick={() => (tab ? setActiveTab(tab) : action?.())}
               aria-current={active ? 'page' : undefined}
               className={`sofey-press min-h-[56px] min-w-0 px-0.5 flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                active ? '' : 'text-slate-500 dark:text-slate-400'
+                active ? 'text-[#F97316]' : 'text-slate-500'
               }`}
             >
               <Icon className="w-5 h-5" />
@@ -2383,6 +2431,8 @@ export default function App() {
         })()}
         onAsk={(text, onToken, signal) => sendRef.current(text, { speak: false, onToken, signal })}
         onHangUp={handleHangUpCall}
+        onOpenBackground={() => setAmbienceOpen(true)}
+        backgroundLabel={stageBackgroundLabel}
       />
       {callOpen && online && isDirectMode() && !!providerKey('google') && !liveCallFailed && (
       <React.Suspense fallback={null}>
@@ -2468,6 +2518,12 @@ export default function App() {
         onOpenCall={() => { setAmbientOpen(false); stopSpeech(); setCallOpen(true); }}
         night={darkMode || new Date().getHours() >= 21 || new Date().getHours() < 6}
       />
+      </React.Suspense>
+      )}
+
+      {ambienceOpen && (
+      <React.Suspense fallback={null}>
+      <AmbienceSheet open={ambienceOpen} onClose={() => setAmbienceOpen(false)} />
       </React.Suspense>
       )}
 

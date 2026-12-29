@@ -8,6 +8,7 @@ import "@fontsource/plus-jakarta-sans/latin-700.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-400.css";
 import "@fontsource/ibm-plex-sans-arabic/arabic-600.css";
 import "@/clara/clara.css";
+import { SofeyBootFallback, SofeyErrorBoundary } from "@/clara/components/BootGate";
 
 // Font weights trimmed to what the UI uses (Inter 400/500/600, Jakarta
 // display 600/700, Plex Arabic 400/600); fontsource ships font-display: swap.
@@ -30,14 +31,13 @@ export const Route = createFileRoute("/")({
 });
 
 function Index() {
+  // Boot safety: a failed lazy chunk or a render crash shows the branded
+  // Sofey error screen with Retry, never a silent empty page.
   return (
-    <Suspense fallback={(
-      <div className="h-full bg-[#120E0B] px-4 pt-[max(16px,env(safe-area-inset-top))]" role="status" aria-label="Loading Sofey">
-        <div className="sofey-skeleton mx-auto mt-[12vh] aspect-square w-[min(72vw,38dvh)]" aria-hidden="true" />
-        <div className="sofey-skeleton mx-auto mt-6 h-24 w-full max-w-md" aria-hidden="true" />
-      </div>
-    )}>
-      <SofeyApp />
-    </Suspense>
+    <SofeyErrorBoundary>
+      <Suspense fallback={<SofeyBootFallback />}>
+        <SofeyApp />
+      </Suspense>
+    </SofeyErrorBoundary>
   );
 }

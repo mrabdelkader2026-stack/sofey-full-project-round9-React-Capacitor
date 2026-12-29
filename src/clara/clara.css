@@ -549,3 +549,187 @@ img, video { max-inline-size: 100%; }
   .sofey-state-live { animation: none; }
   .sofey-call-halo { transform: none; }
 }
+
+/* ================= Reference design (Living Stage) =================
+   Deep blue + sunset orange/gold, glassy rounded cards. Translucent
+   fills only — no backdrop-blur over video/scroll. */
+:root {
+  --sofey-deep-blue: #16265C;
+  --sofey-blue: #2563EB;
+  --sofey-blue-dark: #1D4ED8;
+  --sofey-orange: #F97316;
+  --sofey-sunset: linear-gradient(180deg, #16265C 0%, #1E2A5A 34%, #7C3A12 72%, #1B0F08 100%);
+}
+
+/* Full-bleed scene behind stage / call / Her. */
+.sofey-stage-bg { position: absolute; inset: 0; overflow: hidden; background: var(--sofey-sunset); }
+.sofey-stage-media {
+  position: absolute; inset: 0; inline-size: 100%; block-size: 100%;
+  object-fit: cover; object-position: 50% 22%;
+}
+.sofey-stage-shade {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(11,16,38,0.62) 0%, rgba(11,16,38,0.05) 26%, rgba(11,16,38,0.02) 52%, rgba(27,15,8,0.55) 100%),
+    radial-gradient(ellipse at 50% 30%, rgba(249,115,22,0.20), transparent 60%);
+}
+
+/* Glass bubbles over the scene: hers white/translucent, yours blue. */
+.sofey-bubble-her {
+  background: rgba(255,255,255,0.94); color: #1E293B;
+  border: 1px solid rgba(255,255,255,0.65); border-radius: 20px;
+  border-end-start-radius: 6px;
+  box-shadow: 0 6px 22px rgba(11,16,38,0.28);
+}
+.sofey-bubble-user {
+  background: linear-gradient(135deg, #2F7CF6, #1D4ED8); color: #FFFFFF;
+  border-radius: 20px; border-end-end-radius: 6px;
+  box-shadow: 0 6px 22px rgba(29,78,216,0.38);
+}
+.sofey-on-scene { color: #FFFFFF; text-shadow: 0 1px 8px rgba(11,16,38,0.65); }
+.sofey-glass-chip {
+  background: rgba(255,255,255,0.92); color: #1E293B;
+  border: 1px solid rgba(255,255,255,0.6); border-radius: 999px;
+  box-shadow: 0 4px 16px rgba(11,16,38,0.22);
+}
+.sofey-glass-dark {
+  background: rgba(11,16,38,0.55); color: #FFF7EA;
+  border: 1px solid rgba(255,255,255,0.22); border-radius: 999px;
+}
+
+/* Bottom tab bar: white/glass bar, orange active (reference). */
+.sofey-tabbar {
+  background: rgba(255,255,255,0.97);
+  border-top: 1px solid #EDE4D8;
+  box-shadow: 0 -6px 24px rgba(11,16,38,0.10);
+  color: #64748B;
+}
+.dark .sofey-tabbar { background: rgba(255,255,255,0.97); color: #64748B; }
+.sofey-tabbar [aria-current="page"] { color: var(--sofey-orange); font-weight: 700; }
+.sofey-tabbar .sofey-tab-dot { background: var(--sofey-orange); }
+
+/* Voice call: glowing blue ring (box-shadow/gradient, no blur filter). */
+.sofey-call { background: #0B1026; }
+.sofey-voice-ring {
+  position: relative; border-radius: 50%;
+  inline-size: min(62vw, 30dvh); aspect-ratio: 1;
+  display: grid; place-items: center;
+  border: 3px solid rgba(96,165,250,0.95);
+  box-shadow:
+    0 0 22px rgba(59,130,246,0.95),
+    0 0 64px rgba(59,130,246,0.65),
+    0 0 130px rgba(249,115,22,0.35),
+    inset 0 0 34px rgba(59,130,246,0.55);
+  background: radial-gradient(circle, rgba(37,99,235,0.20), rgba(11,16,38,0.10) 68%);
+  animation: sofey-ring-pulse 2.2s ease-in-out infinite;
+}
+.sofey-voice-ring::after {
+  content: ""; position: absolute; inset: -14px; border-radius: 50%;
+  border: 2px dashed rgba(147,197,253,0.55);
+  animation: sofey-ring-spin 14s linear infinite;
+}
+@keyframes sofey-ring-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.035); }
+}
+@keyframes sofey-ring-spin { to { transform: rotate(360deg); } }
+.sofey-call-caption {
+  background: rgba(11,16,38,0.62);
+  border: 1px solid rgba(255,255,255,0.20);
+  border-radius: 20px;
+  min-block-size: 72px;
+}
+.sofey-call-dock { background: transparent; border: none; border-radius: 0; }
+.sofey-call-btn {
+  inline-size: 64px; block-size: 64px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: rgba(255,255,255,0.94); color: #1E293B;
+  box-shadow: 0 8px 24px rgba(11,16,38,0.35);
+}
+.sofey-call-btn:disabled { opacity: 0.45; }
+.sofey-status-pill {
+  background: rgba(11,16,38,0.62); color: #FFFFFF;
+  border: 1px solid rgba(255,255,255,0.20); border-radius: 20px;
+  text-align: center;
+}
+
+/* Ambience sheet tiles. */
+.sofey-ambience-tile { text-align: start; min-inline-size: 0; }
+.sofey-ambience-thumb {
+  position: relative; display: block; overflow: hidden;
+  border-radius: 16px; aspect-ratio: 4 / 3; background: var(--sofey-sunset);
+  border: 2px solid transparent;
+}
+.sofey-ambience-tile-on .sofey-ambience-thumb { border-color: var(--sofey-blue); }
+.sofey-ambience-thumb img, .sofey-ambience-thumb video {
+  inline-size: 100%; block-size: 100%; object-fit: cover; display: block;
+}
+.sofey-ambience-play {
+  position: absolute; inset-inline-start: 8px; inset-block-end: 8px;
+  inline-size: 24px; block-size: 24px; border-radius: 50%;
+  display: grid; place-items: center; color: #fff;
+  background: rgba(11,16,38,0.55);
+}
+.sofey-ambience-check {
+  position: absolute; inset-inline-end: 8px; inset-block-start: 8px;
+  inline-size: 26px; block-size: 26px; border-radius: 50%;
+  display: grid; place-items: center; color: #fff; background: var(--sofey-blue);
+}
+.sofey-ambience-badge {
+  position: absolute; inset-inline-start: 8px; inset-block-start: 8px;
+  padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 700;
+  background: rgba(255,255,255,0.92); color: #334155;
+}
+.sofey-ambience-label {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 2px 0; font-size: 13px; font-weight: 600; color: #1E293B;
+}
+.sofey-ambience-dot {
+  inline-size: 20px; block-size: 20px; border-radius: 50%; flex: none;
+  border: 2px solid #CBD5E1; background: #fff;
+}
+.sofey-ambience-dot-on { border-color: var(--sofey-blue); background: var(--sofey-blue); }
+
+/* Engine / Routines heroes + switch + waveform. */
+.sofey-engine-hero, .sofey-routines-hero {
+  background:
+    radial-gradient(ellipse at 85% 0%, rgba(249,115,22,0.55), transparent 55%),
+    linear-gradient(120deg, #16265C, #2563EB 78%);
+}
+.sofey-switch {
+  inline-size: 52px; block-size: 32px; border-radius: 999px; flex: none;
+  background: #E2E8F0; position: relative; transition: background 190ms ease;
+}
+.sofey-switch-on { background: var(--sofey-blue); }
+.sofey-switch-knob {
+  position: absolute; inset-block-start: 3px; inset-inline-start: 3px;
+  inline-size: 26px; block-size: 26px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 5px rgba(11,16,38,0.30);
+  transition: transform 190ms ease;
+}
+.sofey-switch-on .sofey-switch-knob { transform: translateX(20px); }
+[dir="rtl"] .sofey-switch-on .sofey-switch-knob { transform: translateX(-20px); }
+.sofey-waveform {
+  display: flex; align-items: center; justify-content: center; gap: 3px;
+  block-size: 52px;
+}
+.sofey-waveform span {
+  inline-size: 3px; border-radius: 999px;
+  background: linear-gradient(180deg, #F9A8D4, #93C5FD);
+}
+
+/* Her tab: deep-blue scene wash behind glass cards. */
+.sofey-her {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(249,115,22,0.35), transparent 55%),
+    var(--sofey-sunset);
+  border-radius: 24px;
+}
+.sofey-her .bg-white, .sofey-her .dark\:bg-slate-900 {
+  background-color: rgba(255,255,255,0.94) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sofey-voice-ring, .sofey-voice-ring::after { animation: none; }
+  .sofey-switch, .sofey-switch-knob { transition: none; }
+}

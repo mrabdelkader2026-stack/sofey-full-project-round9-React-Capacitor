@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, Mic, MicOff, PhoneOff, Settings, Volume2, AudioLines, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Mic, MicOff, PhoneOff, Settings, Volume2, AudioLines, X } from 'lucide-react';
 import { AvatarPortrait } from './AvatarPortrait';
-import { getLookId } from '../lib/looks';
+import { StageBackground } from './StageBackground';
 
 const originalHaloMask = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="941" height="1672" preserveAspectRatio="none"><path fill="white" fill-rule="evenodd" d="M 0 0 H 100 V 100 H 0 Z M 44 2.4 C 36 2.8 29 5.8 24 9.8 C 18 15 17 20 16.5 25.5 C 16 32 15 37 12.5 43 C 11.8 46 9.2 48.8 7.2 52 C 5.2 56 7 65 6.5 74 C 5.8 82 7.4 90 9 100 H 98 C 95.5 95 94 91 91 86 C 89 78 90.2 69 91.5 62 C 92.7 54 89.3 48 84 45.3 C 80 43.7 77 43 75.2 41.4 C 76.8 36 72 32 72 28 C 72.8 21 70.8 16 66.9 11 C 63.5 6 55.7 2.2 44 2.4 Z"/></svg>')}")`;
 import { listenOnce, stopListening } from '../lib/listenOnce';
@@ -92,7 +92,9 @@ export const OfflineVoiceCall: React.FC<{
   greeting: string;
   onAsk: (text: string, onToken?: (soFar: string) => void, signal?: AbortSignal) => Promise<string | undefined>;
   onHangUp: (transcript: LiveTranscriptEntry[]) => void;
-}> = ({ open, name, avatarSrc, originalPortrait, greeting, onAsk, onHangUp }) => {
+  onOpenBackground?: () => void;
+  backgroundLabel?: string;
+}> = ({ open, name, avatarSrc, originalPortrait, greeting, onAsk, onHangUp, onOpenBackground, backgroundLabel }) => {
   const [phase, setPhase] = useState<Phase>('starting');
   const [lastHeard, setLastHeard] = useState('');
   const [lastSaid, setLastSaid] = useState('');
@@ -484,8 +486,6 @@ export const OfflineVoiceCall: React.FC<{
 
   const stateLabel = paused ? 'Paused' : muted ? 'Muted' : phase === 'listening' ? 'Listening' : phase === 'speaking' ? 'Speaking' : phase === 'thinking' ? 'Thinking' : phase === 'error' ? 'Issue' : 'Connecting';
   const stateColor = phase === 'error' ? '#E5484D' : paused || muted ? '#A89B8E' : phase === 'thinking' ? '#C9BBA9' : '#E2923E';
-  const ringA = '#E2923E';
-  const ringB = '#FFBF70';
   // Single-language captions: the most recent line, whoever said it.
   const showHer = phase === 'speaking' || !lastHeard;
   const capText = showHer ? lastSaid : lastHeard;
@@ -500,57 +500,62 @@ export const OfflineVoiceCall: React.FC<{
   };
   const enOn = callLanguage.startsWith('en');
   const arOn = callLanguage.startsWith('ar');
-  const dockBtn = 'sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center border border-[#3A2E24] bg-[#261F1A] text-[#F5EFE8]';
+  const dockBtn = 'sofey-press sofey-call-btn shrink-0';
+  const pillTitle = paused ? 'Paused' : muted ? 'Muted' : phase === 'listening' ? 'Listening...' : phase === 'speaking' ? 'Speaking...' : phase === 'thinking' ? 'Thinking...' : phase === 'error' ? 'Voice problem' : 'Connecting...';
+  const pillSub = paused ? 'Tap Resume when you are ready' : muted ? 'Your microphone is off' : phase === 'listening' ? `${name} is listening` : phase === 'speaking' ? `${name} is speaking` : phase === 'thinking' ? `${name} is thinking of a reply` : phase === 'error' ? 'Tap Try again below' : 'Opening the microphone';
   const restoredLines = restored ? restored.transcript.slice(-4) : [];
 
   return (
     <div className="sofey-call fixed inset-0 z-[70]" role="dialog" aria-label={`Voice call with ${name}`}>
+      <StageBackground />
       {/* Header row */}
-      <div className="z-10 px-4 pt-[max(14px,env(safe-area-inset-top))] pb-2 flex items-start justify-between gap-2">
-        <button type="button" onClick={hangUp} aria-label="Back (ends the call)" className="sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center bg-[#261F1A] border border-[#3A2E24]">
+      <div className="relative z-10 px-4 pt-[max(14px,env(safe-area-inset-top))] pb-2 flex items-start justify-between gap-2">
+        <button type="button" onClick={hangUp} aria-label="Back (ends the call)" className="sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center bg-[#0B1026]/55 border border-white/25 text-white">
           <ChevronLeft className="w-5 h-5 rtl:rotate-180" />
         </button>
         <div className="flex min-w-0 flex-col items-center gap-1.5 pt-0.5">
-          <h2 className="max-w-full truncate text-2xl font-display font-bold text-[#F5EFE8] leading-none">{name}</h2>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#261F1A] border border-[#3A2E24] px-3 py-1 text-xs text-[#E8DCCB]" role="status">
+          <h2 className="max-w-full truncate text-2xl font-display font-bold text-white leading-none sofey-on-scene">{name}</h2>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0B1026]/55 border border-white/25 px-3 py-1 text-xs text-white">
             <span className={`w-2 h-2 rounded-full ${phase === 'listening' || phase === 'speaking' ? 'sofey-state-live' : ''}`} style={{ background: stateColor }} aria-hidden="true" />
+            <span>Voice Call</span>
+            <span aria-hidden="true">·</span>
             <CallTimer key={`${paused ? 'paused' : 'live'}-${attempt}`} startedAt={startedAtRef.current} running={!paused} />
             <span aria-hidden="true">·</span>
             <span>{stateLabel}</span>
           </span>
         </div>
-        <button type="button" onClick={() => { setTimingLine(describeTiming()); setSheetOpen(true); }} aria-label="Call settings" className="sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center bg-[#261F1A] border border-[#3A2E24]">
+        <button type="button" onClick={() => { setTimingLine(describeTiming()); setSheetOpen(true); }} aria-label="Call settings" className="sofey-press w-12 h-12 shrink-0 rounded-full grid place-items-center bg-[#0B1026]/55 border border-white/25 text-white">
           <Settings className="w-5 h-5" />
         </button>
       </div>
 
-      {/* Stage row: minmax(0,1fr) absorbs caption/keyboard growth */}
-      <div className="sofey-call-stage" aria-hidden="true">
-        <div className="sofey-call-portrait">
-          <div ref={haloRef} className="sofey-call-halo" />
-          <div className={`absolute inset-0 overflow-hidden rounded-[var(--sofey-radius-stage)] border border-[#3A2E24] ${phase === 'speaking' ? 'clara-speaking' : ''}`}>
-            <AvatarPortrait src={avatarSrc} name={name} sizeClass="w-full h-full" roundedClass="rounded-none" />
-          </div>
-          {originalPortrait && getLookId() === 'photo' && (
-            <svg viewBox="0 0 300 400" preserveAspectRatio="none" className="pointer-events-none absolute -inset-3 h-[calc(100%+24px)] w-[calc(100%+24px)]">
-              <defs>
-                <linearGradient id="offHaloG" x1="0" x2="1" y1="0" y2="1">
-                  <stop offset="0" stopColor={ringA} />
-                  <stop offset="1" stopColor={ringB} />
-                </linearGradient>
-              </defs>
-              <ellipse cx="150" cy="200" rx="144" ry="194" fill="none" stroke="url(#offHaloG)" strokeWidth="1.4" opacity="0.7" vectorEffect="non-scaling-stroke" />
-            </svg>
+      {/* Stage row: glowing blue voice ring over the full-bleed scene.
+          Listening shows the mic in the ring (reference 2); speaking /
+          thinking shows her portrait inside the halo ring (reference 4). */}
+      <div className="sofey-call-stage relative z-10" aria-hidden="true">
+        <div ref={haloRef} className="sofey-voice-ring">
+          {phase === 'speaking' || phase === 'thinking' ? (
+            <div className="absolute inset-[7%] overflow-hidden rounded-full border-2 border-white/70">
+              <AvatarPortrait src={avatarSrc} name={name} sizeClass="w-full h-full" roundedClass="rounded-none" />
+            </div>
+          ) : (
+            <span className="grid h-[38%] w-[38%] place-items-center rounded-full bg-white text-[#2563EB] shadow-[0_10px_30px_rgba(37,99,235,0.45)]">
+              {muted ? <MicOff className="h-1/2 w-1/2" /> : <Mic className="h-1/2 w-1/2" />}
+            </span>
           )}
         </div>
       </div>
 
       {/* Caption row: reserved slot, capped, scrolls internally; dock never moves */}
-      <div className="z-10 px-4 pb-2.5 space-y-2.5">
+      <div className="relative z-10 px-4 pb-2.5 space-y-2.5">
+        <div className="sofey-status-pill mx-auto w-fit max-w-full px-6 py-2.5" role="status">
+          <p className="text-lg font-display font-bold leading-tight">{pillTitle}</p>
+          <p className="text-xs text-white/85">{pillSub}</p>
+        </div>
         {paused && (
-          <div role="status" className="rounded-[var(--sofey-radius-card)] bg-[#261F1A] border border-[#3A2E24] px-3.5 py-2.5 text-xs text-[#F5EFE8]">
+          <div role="status" className="rounded-[20px] bg-[#0B1026]/70 border border-white/25 px-3.5 py-2.5 text-xs text-white">
             <p className="font-semibold">Call restored</p>
-            <p className="mt-0.5 text-[#C9BBA9]">The app closed while this call was open. Nothing is listening until you tap Resume.</p>
+            <p className="mt-0.5 text-white/80">The app closed while this call was open. Nothing is listening until you tap Resume.</p>
             {restoredLines.length > 0 && (
               <ul className="mt-2 space-y-1">
                 {restoredLines.map((t, i) => (
@@ -562,8 +567,8 @@ export const OfflineVoiceCall: React.FC<{
               </ul>
             )}
             <div className="mt-2 flex gap-2">
-              <button type="button" onClick={resume} className="sofey-press min-h-[48px] px-5 rounded-full bg-[#E2923E] text-sm font-semibold text-[#1E1815]">Resume</button>
-              <button type="button" onClick={hangUp} className="sofey-press min-h-[48px] px-5 rounded-full bg-[#1E1814] border border-[#3A2E24] text-sm text-[#E8DCCB]">End call</button>
+              <button type="button" onClick={resume} className="sofey-press min-h-[48px] px-5 rounded-full bg-[#F97316] text-sm font-semibold text-white">Resume</button>
+              <button type="button" onClick={hangUp} className="sofey-press min-h-[48px] px-5 rounded-full bg-[#0B1026]/60 border border-white/30 text-sm text-white">End call</button>
             </div>
           </div>
         )}
@@ -571,7 +576,7 @@ export const OfflineVoiceCall: React.FC<{
           <div role="alert" className="rounded-[var(--sofey-radius-card)] bg-[#2A1414] border border-[#5C2326] px-3.5 py-2.5 text-xs text-[#F3C2C4] text-center">
             <p>{error}</p>
             {phase === 'error' && (
-              <button type="button" onClick={retry} className="sofey-press mt-2 min-h-[48px] px-5 rounded-full bg-[#E2923E] text-sm font-semibold text-[#1E1815]">Try again</button>
+              <button type="button" onClick={retry} className="sofey-press mt-2 min-h-[48px] px-5 rounded-full bg-[#F97316] text-sm font-semibold text-white">Try again</button>
             )}
           </div>
         )}
@@ -579,43 +584,69 @@ export const OfflineVoiceCall: React.FC<{
           <div ref={captionRef} className="sofey-call-caption px-4 py-3" aria-live="polite">
             {capText ? (
               <>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#F0B070]">{capWho}</p>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-300">{capWho}</p>
                 <p
                   dir={isAr ? 'rtl' : 'auto'}
                   lang={isAr ? 'ar' : undefined}
-                  className={`sofey-caption-ar mt-1 text-[16px] ${isAr ? 'text-[#FFD9A8]' : 'text-[#F5EFE8]'}`}
+                  className={`sofey-caption-ar mt-1 text-[16px] ${isAr ? 'text-[#FFD9A8]' : 'text-white'}`}
                 >
                   {capText}
                 </p>
               </>
             ) : (
-              <p className="sofey-gloss py-3 text-center text-xs">Captions appear here as you talk.</p>
+              <p className="py-2 text-center text-xs text-white/75">Captions appear here as you talk.</p>
             )}
           </div>
         )}
       </div>
 
-      {/* Dock row */}
-      <div className="z-10 px-3 pb-[max(14px,env(safe-area-inset-bottom))]">
-        <div className="sofey-call-dock mx-auto flex max-w-md items-center justify-between gap-1.5 px-3 py-2.5">
-          <div className="flex shrink-0 rounded-full bg-[#120E0B] p-0.5 text-[11px] font-semibold" role="group" aria-label="Call language">
-            <button type="button" aria-pressed={enOn} onClick={() => setLang('en-US')} className={`min-h-[48px] min-w-[40px] rounded-full ${enOn ? 'bg-[#3A2E24] text-[#F5EFE8]' : 'text-[#A89B8E]'}`}>EN</button>
-            <button type="button" aria-pressed={arOn} onClick={() => setLang('ar-EG')} className={`min-h-[48px] min-w-[40px] rounded-full ${arOn ? 'bg-[#3A2E24] text-[#F5EFE8]' : 'text-[#A89B8E]'}`}>AR</button>
+      {/* Dock row: Mute / End / Speaker (reference), secondary EN/AR + VAD,
+          then the Background card opening the ambience sheet. */}
+      <div className="relative z-10 px-4 pb-[max(14px,env(safe-area-inset-bottom))] space-y-3">
+        <div className="mx-auto flex max-w-md items-end justify-center gap-10">
+          <span className="flex flex-col items-center gap-1.5">
+            <button type="button" onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={muted} className={`${dockBtn} ${muted ? '!bg-[#F97316] !text-white' : ''}`}>
+              {muted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+            </button>
+            <span className="text-xs font-medium text-white sofey-on-scene">Mute</span>
+          </span>
+          <span className="flex flex-col items-center gap-1.5">
+            <button type="button" onClick={hangUp} aria-label="Hang up" style={{ background: '#E11D2E' }} className="sofey-press grid h-[76px] w-[76px] shrink-0 place-items-center rounded-full text-white shadow-[0_12px_32px_rgba(225,29,46,0.5)]">
+              <PhoneOff className="w-8 h-8" />
+            </button>
+            <span className="text-xs font-medium text-white sofey-on-scene">End</span>
+          </span>
+          <span className="flex flex-col items-center gap-1.5">
+            <button type="button" onClick={interrupt} disabled={paused || !canInterrupt(phase)} aria-label="Interrupt her" title="Speaker: tap to stop her mid-reply" className={dockBtn}>
+              <Volume2 className="w-6 h-6" />
+            </button>
+            <span className="text-xs font-medium text-white sofey-on-scene">Speaker</span>
+          </span>
+        </div>
+        <div className="mx-auto flex max-w-md items-center justify-between gap-2">
+          <div className="flex shrink-0 rounded-full bg-[#0B1026]/60 border border-white/25 p-0.5 text-[11px] font-semibold" role="group" aria-label="Call language">
+            <button type="button" aria-pressed={enOn} onClick={() => setLang('en-US')} className={`min-h-[40px] min-w-[44px] rounded-full ${enOn ? 'bg-white text-[#1D4ED8]' : 'text-white/80'}`}>EN</button>
+            <button type="button" aria-pressed={arOn} onClick={() => setLang('ar-EG')} className={`min-h-[40px] min-w-[44px] rounded-full ${arOn ? 'bg-white text-[#1D4ED8]' : 'text-white/80'}`}>AR</button>
           </div>
-          <button type="button" onClick={() => setMuted((m) => !m)} aria-label={muted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={muted} className={`${dockBtn} ${muted ? '!bg-[#E2923E] !text-[#1E1815]' : ''}`}>
-            {muted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-          </button>
-          <button type="button" onClick={hangUp} aria-label="Hang up" style={{ background: '#C62F3B' }} className="sofey-press -my-3 grid h-[72px] w-[72px] shrink-0 place-items-center rounded-full text-white">
-            <span className="flex flex-col items-center gap-0.5 text-[11px] font-semibold"><PhoneOff className="w-6 h-6" />End Call</span>
-          </button>
-          <button type="button" onClick={interrupt} disabled={paused || !canInterrupt(phase)} aria-label="Interrupt her" title="Tap to stop her mid-reply" className={`${dockBtn} disabled:opacity-40`}>
-            <Volume2 className="w-5 h-5" />
-          </button>
-          <div className={`${dockBtn} relative`} role="img" aria-label="Hands-free listening" title="Hands-free: she listens again after each reply. Tap Interrupt to stop her.">
-            <AudioLines className="w-5 h-5" />
-            <span className="absolute -bottom-1 -end-1 rounded-full bg-[#3A2E24] px-1 py-px text-[9px] font-bold">VAD</span>
+          <div className="relative flex items-center gap-1.5 rounded-full bg-[#0B1026]/60 border border-white/25 px-3 py-2 text-white" role="img" aria-label="Hands-free listening" title="Hands-free: she listens again after each reply. Tap Speaker to stop her.">
+            <AudioLines className="w-4 h-4" />
+            <span className="text-[10px] font-bold">VAD</span>
           </div>
         </div>
+        {onOpenBackground && (
+          <button
+            type="button"
+            onClick={onOpenBackground}
+            aria-label={`Background: ${backgroundLabel || 'Dancing Together'}. Change background`}
+            className="sofey-press mx-auto flex w-full max-w-md items-center gap-3 rounded-[20px] bg-[#0B1026]/65 border border-white/25 px-4 py-3 text-start text-white"
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-[11px] font-semibold uppercase tracking-wide text-white/70">Background</span>
+              <span className="block truncate text-[15px] font-bold">{backgroundLabel || 'Dancing Together'}</span>
+            </span>
+            <ChevronRight className="w-5 h-5 shrink-0 text-white/80" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {sheetOpen && (

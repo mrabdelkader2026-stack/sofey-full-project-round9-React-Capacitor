@@ -81,7 +81,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" },
-      { name: "theme-color", content: "#120E0B" },
+      { name: "theme-color", content: "#16265C" },
       { title: "Sofey — Your AI Companion" },
       { name: "description", content: "Sofey is an offline-first virtual companion with a natural voice, long-term memory and personal-assistant capabilities." },
       { name: "author", content: "Lovable" },
@@ -105,11 +105,27 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   errorComponent: ErrorComponent,
 });
 
+// Static boot splash painted by the prerendered SPA shell itself (CSS only,
+// no extra DOM node, so hydration is untouched): if the module script is
+// slow or fails, the user sees Sofey branding instead of an empty screen.
+// The app shell is opaque and covers it once React mounts.
+const BOOT_SPLASH_CSS = `
+html{height:100%;background:#16265C}body{height:100%;margin:0}
+body::before{content:"♥  Sofey";position:fixed;inset:0;display:grid;place-items:center;
+  padding-bottom:12vh;font:800 44px system-ui,-apple-system,"Segoe UI",sans-serif;color:#FFF7EA;
+  background:radial-gradient(ellipse at 50% 28%,rgba(249,115,22,.55),transparent 55%),
+  linear-gradient(180deg,#16265C 0%,#1E2A5A 34%,#4A2410 72%,#1B0F08 100%);z-index:-1}
+body::after{content:"More than an app — a companion for life";position:fixed;left:0;right:0;top:58%;
+  text-align:center;font:400 15px system-ui,-apple-system,"Segoe UI",sans-serif;
+  color:rgba(255,247,234,.85);z-index:-1}
+`;
+
 function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <head>
         <HeadContent />
+        <style>{BOOT_SPLASH_CSS}</style>
       </head>
       <body>
         {children}
