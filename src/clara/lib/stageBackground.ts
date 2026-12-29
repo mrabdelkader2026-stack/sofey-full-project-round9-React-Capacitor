@@ -7,6 +7,11 @@
  * localStorage while the file itself never leaves the device.
  */
 import { useEffect, useState } from 'react';
+import {
+  CANDLELIT_ROOM_POSTER,
+  DANCING_TOGETHER_POSTER,
+  LIVING_STAGE_POSTER,
+} from './scenePosters';
 
 export interface StageBackground {
   id: string;
@@ -18,18 +23,25 @@ export interface StageBackground {
 
 const BASE = (import.meta as ImportMeta & { env: Record<string, string> }).env.BASE_URL || '/';
 
+// Featured posters are the candlelit scenes made from Sameh's own
+// personal photos (2026-12-29, at his request): Sameh with Sofey.
+// They are poster-only on purpose — a looping clip fading over them
+// would hide the scene he asked for.
 export const FEATURED_BACKGROUNDS: StageBackground[] = [
+  {
+    id: 'living-stage',
+    label: 'Living Stage',
+    poster: LIVING_STAGE_POSTER,
+  },
   {
     id: 'dancing-together',
     label: 'Dancing Together',
-    poster: `${BASE}brand/intro-sofey-poster.jpg`,
-    video: `${BASE}brand/intro-sofey.mp4`,
+    poster: DANCING_TOGETHER_POSTER,
   },
   {
     id: 'candlelit-room',
     label: 'Candlelit Room',
-    poster: `${BASE}brand/intro-poster.jpg`,
-    video: `${BASE}brand/intro.mp4`,
+    poster: CANDLELIT_ROOM_POSTER,
   },
   {
     id: 'starlit-sky',
@@ -37,15 +49,9 @@ export const FEATURED_BACKGROUNDS: StageBackground[] = [
     poster: `${BASE}looks/sofia/poster.jpg`,
     video: `${BASE}looks/sofia/calm.mp4`,
   },
-  {
-    id: 'living-stage',
-    label: 'Living Stage',
-    poster: `${BASE}looks/sofia/poster.jpg`,
-    video: `${BASE}looks/sofia/idle.mp4`,
-  },
 ];
 
-export const DEFAULT_BACKGROUND_ID = 'dancing-together';
+export const DEFAULT_BACKGROUND_ID = 'living-stage';
 export const BACKGROUND_KEY = 'sofey_stage_background_v1';
 export const BACKGROUND_EVENT = 'sofey-stage-background';
 

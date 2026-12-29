@@ -18,9 +18,20 @@ function fakeStorage(initial: Record<string, string> = {}) {
 }
 
 describe('stage background selection', () => {
-  it('defaults to Dancing Together when nothing is stored', () => {
+  it('defaults to Living Stage when nothing is stored', () => {
     expect(loadBackgroundId(fakeStorage())).toBe(DEFAULT_BACKGROUND_ID);
-    expect(backgroundLabel(DEFAULT_BACKGROUND_ID)).toBe('Dancing Together');
+    expect(backgroundLabel(DEFAULT_BACKGROUND_ID)).toBe('Living Stage');
+  });
+
+  it('featured scenes are the Sameh candlelit posters, poster-only', async () => {
+    const { FEATURED_BACKGROUNDS } = await import('./stageBackground');
+    const byId = Object.fromEntries(FEATURED_BACKGROUNDS.map((b) => [b.id, b]));
+    expect(byId['living-stage']!.poster.startsWith('data:image/jpeg;base64,')).toBe(true);
+    expect(byId['dancing-together']!.poster.startsWith('data:image/jpeg;base64,')).toBe(true);
+    expect(byId['candlelit-room']!.poster.startsWith('data:image/jpeg;base64,')).toBe(true);
+    expect(byId['living-stage']!.video).toBeUndefined();
+    expect(byId['dancing-together']!.video).toBeUndefined();
+    expect(byId['candlelit-room']!.video).toBeUndefined();
   });
 
   it('persists a featured choice and reads it back', () => {
